@@ -1,0 +1,157 @@
+"""Self-supervised training for the Image Challenge. Everything a run produces goes to runs/<name>/.
+
+    python train.py --name r0                                    # develop: SimCLR, standard augmentation
+    python train.py --name r3 --method vicreg --aug preserving   # the other corner of the 2x2
+    python train.py --name final --full --readout multi --tta    # train on all images, for a submission
+
+Labels are never used for training. Without --full, the ~750 labelled images are removed from the training set
+and only used for scoring, so the score is measured on images the encoder has not seen. With --full they are
+trained on (without labels) and the score is optimistic. Scoring exports the encoder to ONNX and runs the
+organisers' evaluate.py on it, exactly as for a submission.
+"""
+
+import argparse
+import copy
+import json
+import math
+import random
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch.utils.data import DataLoader
+
+from src.augment import PRESETS, TwoViews, make_transform
+from src.losses import nt_xent, vicreg
+from src.models import Encoder, Submission, projector
+from src.official import evaluate, export_onnx, training_data
+
+READOUTS = ("last", "multi")
+SIZE_CAP = 20 * 2**20
+
+
+def score(encoder, path, data, readout, tta):
+    export_onnx(Submission(copy.deepcopy(encoder), readout, tta), str(path))  # export_onnx moves its model to CPU
+    return evaluate(str(path), str(data))["score"]
+
+
+def parse_args():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--name", required=True, help="run directory under runs/")
+    p.add_argument("--resume", action="store_true", help="continue runs/<name>/checkpoint.pt")
+    p.add_argument("--full", action="store_true", help="train on all images, including the labelled ones")
+    p.add_argument("--data", default=None, help="train.parquet (default: challenge/data/, downloaded if missing)")
+    p.add_argument("--method", choices=["simclr", "vicreg"], default="simclr")
+    p.add_argument("--aug", choices=list(PRESETS), default="standard")
+    p.add_argument("--rot90", action="store_true", help="add vertical flips and 90-degree rotations")
+    p.add_argument("--epochs", type=int, default=200)
+    p.add_argument("--batch-size", type=int, default=128)
+    p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--weight-decay", type=float, default=1e-4)
+    p.add_argument("--warmup-epochs", type=int, default=10)
+    p.add_argument("--temperature", type=float, default=0.2, help="SimCLR only")
+    p.add_argument("--width", type=int, default=32, help="stage widths are (w, 2w, 4w, 8w)")
+    p.add_argument("--stem-stride", type=int, default=1, choices=[1, 2])
+    p.add_argument("--proj-hidden", type=int, default=512)
+    p.add_argument("--proj-dim", type=int, default=256)
+    p.add_argument("--readout", choices=READOUTS, default="last", help="features exported to model.onnx")
+    p.add_argument("--tta", action="store_true", help="average the exported features over a horizontal flip")
+    p.add_argument("--eval-every", type=int, default=20)
+    p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--seed", type=int, default=17)
+    return p.parse_args()
+
+
+def main():
+    a = parse_args()
+    run = Path("runs") / a.name
+    ckpt_path, log_path = run / "checkpoint.pt", run / "log.jsonl"
+    if log_path.exists() and not a.resume:
+        raise SystemExit(f"{run} already holds a run. Pick another --name, or pass --resume to continue it.")
+    run.mkdir(parents=True, exist_ok=True)
+
+    random.seed(a.seed)
+    np.random.seed(a.seed)
+    torch.manual_seed(a.seed)
+    device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+
+    ds = training_data.load_training_data(a.data)
+    labels = np.asarray(ds["label"])
+    if a.full:
+        train_idx = np.arange(len(ds))
+        eval_data = a.data or training_data.DEFAULT_PATH
+    else:
+        train_idx = np.flatnonzero(labels == training_data.UNLABELLED)
+        eval_data = run / "holdout.parquet"
+        ds.select(np.flatnonzero(labels != training_data.UNLABELLED)).to_parquet(str(eval_data))
+    images = [im.convert("RGB") for im in ds.select(train_idx)["image"]]
+    loader = DataLoader(TwoViews(images, make_transform(a.aug, a.rot90)), a.batch_size, shuffle=True, drop_last=True,
+                        num_workers=a.workers, persistent_workers=a.workers > 0,
+                        generator=torch.Generator().manual_seed(a.seed))
+
+    encoder = Encoder(a.width, a.stem_stride).to(device)
+    head = projector(encoder.dim, a.proj_hidden, a.proj_dim).to(device)
+    params = list(encoder.parameters()) + list(head.parameters())
+    opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=a.weight_decay)
+    total, warmup = a.epochs * len(loader), a.warmup_epochs * len(loader)
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt, lambda s: (s + 1) / warmup if s < warmup else 0.5 * (1 + math.cos(math.pi * (s - warmup) / (total - warmup))))
+    amp = device == "cuda"
+    scaler = torch.amp.GradScaler(enabled=amp)
+    loss_fn = (lambda z1, z2: nt_xent(z1, z2, a.temperature)) if a.method == "simclr" else vicreg
+
+    start = 1
+    if a.resume:
+        state = torch.load(ckpt_path, map_location=device)
+        for obj, key in ((encoder, "encoder"), (head, "head"), (opt, "opt"), (sched, "sched"), (scaler, "scaler")):
+            obj.load_state_dict(state[key])
+        start = state["epoch"] + 1
+    else:
+        (run / "config.json").write_text(json.dumps(vars(a), indent=1))
+    n_params = sum(p.numel() for p in encoder.parameters())
+    print(f"{device}: {len(images)} training images, {len(loader)} steps/epoch, encoder {n_params / 1e6:.2f}M "
+          f"parameters, scoring on {eval_data}", flush=True)
+
+    for epoch in range(start, a.epochs + 1):
+        encoder.train()
+        head.train()
+        t0, sums = time.time(), {}
+        for x1, x2 in loader:
+            x = torch.cat([x1, x2]).to(device, non_blocking=True)
+            with torch.autocast("cuda" if amp else "cpu", enabled=amp):
+                z1, z2 = head(encoder(x)).chunk(2)
+            loss, parts = loss_fn(z1.float(), z2.float())  # the loss itself always runs in float32
+            if not torch.isfinite(loss):
+                raise RuntimeError(f"loss is {loss.item()} at epoch {epoch}")
+            opt.zero_grad(set_to_none=True)
+            scaler.scale(loss).backward()
+            scaler.step(opt)
+            scaler.update()
+            sched.step()
+            for k, v in {"loss": loss.item(), **parts}.items():
+                sums[k] = sums.get(k, 0.0) + v
+        row = {"epoch": epoch, **{k: round(v / len(loader), 4) for k, v in sums.items()},
+               "seconds": round(time.time() - t0, 1)}
+        if epoch % a.eval_every == 0 or epoch == a.epochs:
+            row["score"] = round(score(encoder, run / "model.onnx", eval_data, a.readout, a.tta), 4)
+            torch.save({"encoder": encoder.state_dict(), "head": head.state_dict(), "opt": opt.state_dict(),
+                        "sched": sched.state_dict(), "scaler": scaler.state_dict(), "epoch": epoch, "args": vars(a)},
+                       ckpt_path)
+        print(json.dumps(row), flush=True)
+        with open(log_path, "a") as f:
+            f.write(json.dumps(row) + "\n")
+
+    # Same weights, every export variant: a free ablation of the readout and the flip averaging.
+    variants = {f"{r}{'+tta' if t else ''}": round(score(encoder, run / "variant.onnx", eval_data, r, t), 4)
+                for r in READOUTS for t in (False, True)}
+    (run / "variant.onnx").unlink()
+    size = (run / "model.onnx").stat().st_size
+    (run / "results.json").write_text(json.dumps({"variants": variants, "onnx_bytes": size, "full": a.full}, indent=1))
+    print(f"scores by export variant: {variants}")
+    print(f"{run / 'model.onnx'} ({a.readout}{'+tta' if a.tta else ''}): {size / 2**20:.1f} MiB"
+          + ("  OVER THE 20 MiB CAP" if size > SIZE_CAP else ""))
+
+
+if __name__ == "__main__":
+    main()

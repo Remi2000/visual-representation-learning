@@ -218,3 +218,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Project outputs and data
+runs/
+logs/
+submissions/
+*.onnx
+*.pt
+*.parquet
