@@ -23,6 +23,10 @@ loading, ONNX export and scoring. If `challenge/` is empty, run `git submodule u
 `uv pip install --reinstall torch torchvision --index-url https://download.pytorch.org/whl/<cuXXX>`, and from then
 on start scripts with `uv run --no-sync` so uv does not swap the CPU build back in.
 
+**Oscar:** its NVIDIA driver supports CUDA 12.9, older than the CUDA build of the default Linux wheel. Once,
+after `uv sync`: `uv pip install --reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu128`
+(or `cu126`), then start scripts with `uv run --no-sync`, as `scripts/train.sbatch` does.
+
 The training data (122 MB) is downloaded to `challenge/data/train.parquet` on the first run.
 
 ## Training
