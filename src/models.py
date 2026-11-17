@@ -55,7 +55,9 @@ POOLS = {
 READOUTS = {"last": "4a", "multi": "2a,3a,4a"}
 
 # Test-time views: the 8 symmetries of the square. 0 is the image itself, 4 its horizontal flip.
-TTA = {"none": [0], "flip": [0, 4], "d4": list(range(8))}
+# Test-time views, as groups: features are averaged within a group and the groups are concatenated. "flip+d4"
+# hands the probe both the upright features and the rotation-averaged ones (twice the dimensions).
+TTA = {"none": [[0]], "flip": [[0, 4]], "d4": [list(range(8))], "flip+d4": [[0, 4], list(range(8))]}
 
 
 def view(x, i):
@@ -87,8 +89,9 @@ class Submission(nn.Module):
         self.encoder, self.readout, self.tta, self.power = encoder, readout, tta, power
 
     def forward(self, x):
-        views = [pooled(self.encoder.maps(view(x, i)), self.readout) for i in TTA[self.tta]]
-        z = sum(views) / len(views)
+        groups = TTA[self.tta]
+        feats = {i: pooled(self.encoder.maps(view(x, i)), self.readout) for i in sorted({i for g in groups for i in g})}
+        z = torch.cat([sum(feats[i] for i in g) / len(g) for g in groups], 1)
         return z if self.power == 1 else z.clamp_min(0).pow(self.power)
 
 

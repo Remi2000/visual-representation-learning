@@ -4,10 +4,12 @@ from torchvision.transforms import v2 as T
 
 from src.official import MEAN, STD
 
-# "standard" is the usual SimCLR recipe; "preserving" keeps more of the colour and global layout.
+# From weak to strong. "preserving" keeps more of the colour and global layout; "strong" is the SimCLR paper's
+# ImageNet recipe (crops down to 8% of the image, full-strength colour jitter, blur); "standard" sits in between.
 PRESETS = {
-    "standard": dict(scale=(0.20, 1.0), jitter=(0.4, 0.4, 0.4, 0.1), jitter_p=0.8, gray_p=0.2),
-    "preserving": dict(scale=(0.55, 1.0), jitter=(0.15, 0.15, 0.15, 0.0), jitter_p=0.5, gray_p=0.0),
+    "preserving": dict(scale=(0.55, 1.0), jitter=(0.15, 0.15, 0.15, 0.0), jitter_p=0.5, gray_p=0.0, blur_p=0.0),
+    "standard": dict(scale=(0.20, 1.0), jitter=(0.4, 0.4, 0.4, 0.1), jitter_p=0.8, gray_p=0.2, blur_p=0.0),
+    "strong": dict(scale=(0.08, 1.0), jitter=(0.8, 0.8, 0.8, 0.2), jitter_p=0.8, gray_p=0.2, blur_p=0.5),
 }
 
 
@@ -25,6 +27,8 @@ def make_transform(preset, rot90=False):
         ops.append(T.RandomApply([T.ColorJitter(*c["jitter"])], p=c["jitter_p"]))
     if c["gray_p"]:
         ops.append(T.RandomGrayscale(c["gray_p"]))
+    if c["blur_p"]:
+        ops.append(T.RandomApply([T.GaussianBlur(9, sigma=(0.1, 2.0))], p=c["blur_p"]))
     ops += [T.ToImage(), T.ToDtype(torch.float32, scale=True)]
     if rot90:
         ops += [T.RandomVerticalFlip(), Rot90()]
