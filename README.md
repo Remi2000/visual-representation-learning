@@ -73,14 +73,17 @@ score and the leaderboard is used to check that the held-out score can be truste
    difference to the baseline mean, and whether that is outside the noise. It merges into `experiments/runs.csv`.
 4. **Sweep the export for free.** `uv run python scripts/sweep_export.py runs/r0 runs/r0_s29 runs/r0_s43` scores
    90 readout variants of the same weights in a minute or two and writes `experiments/export_sweep.csv`.
-5. **Tie each upload to a file.** `export.py` and `train.py` record the SHA-256 of what they write.
-   `uv run python scripts/leaderboard.py` reads the public leaderboard, appends our score and rank to
-   `experiments/leaderboard.csv`, and keeps `experiments/submissions.csv`: the local score next to the leaderboard
-   score for every submission.
+5. **Tie each upload to a file.** The upload page answers with a submission id. Note it straight away:
+   `uv run python scripts/leaderboard.py --submitted <id> submissions/x.onnx --note "what changed"`. After each
+   refresh, `uv run python scripts/leaderboard.py` appends our score and rank to `experiments/leaderboard.csv` and
+   fills the leaderboard score into `experiments/submissions.csv`, next to the local score of the same file.
+6. **One change per upload.** Each upload differs from the one before it in one thing (the export, the training
+   length, the width, ...), so each change in the leaderboard score has one cause.
 
-`uv run python scripts/class_sheet.py` writes a contact sheet of the labelled images by class. With a class to
-domain map in `experiments/domains.json` (`{"0": "galaxy", ...}`), `summarize.py` also reports the accuracy per
-domain, which shows where a change helped. Commit the `experiments/*.csv` files with the code that produced them.
+`experiments/domains.json` maps the labelled classes to their domain (galaxy, satellite, natural), read off the
+contact sheet that `uv run python scripts/class_sheet.py` writes. Class 8 has no labelled image and is not in it.
+With it, `summarize.py` and `sweep_export.py` also report the accuracy per domain, which shows where a change
+helped. Commit the `experiments/*.csv` files with the code that produced them.
 
 ## Submitting
 

@@ -1,19 +1,21 @@
 """Record where we stand on the public leaderboard, and which local file each leaderboard score belongs to.
 
-    python scripts/leaderboard.py
+    python scripts/leaderboard.py --submitted <submission id> submissions/x.onnx    # right after every upload
+    python scripts/leaderboard.py                                                   # after a leaderboard refresh
 
-Appends one row per leaderboard refresh to experiments/leaderboard.csv (our score, rank, the top and median
-scores), and keeps experiments/submissions.csv: one row per submission with its local score next to its
-leaderboard score. A new submission is matched to a local file by SHA-256 when one matches; otherwise fill in the
-`file`, `run`, `local_score` and `note` columns by hand. Both files are tracked in git.
+The first form notes which file an upload was: the id is the "Submission: ..." the upload page answers with (it is
+not a hash of the file, so it cannot be matched afterwards). Both forms append one row per leaderboard refresh to
+experiments/leaderboard.csv (our score, rank, the top and median scores) and fill the leaderboard score into
+experiments/submissions.csv, which holds one row per upload: the local score next to the leaderboard score.
+Both files are tracked in git.
 """
 
 import argparse
 import csv
-import hashlib
 import json
 import statistics
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 URL = "https://raw.githubusercontent.com/galilai-group/stable-challenge-image/main/docs/leaderboard.json"
@@ -37,23 +39,35 @@ def write(path, columns, rows):
         writer.writerows(rows)
 
 
-def local_match(submission_id):
-    """The local model whose SHA-256 is the submission id, with what is recorded about it."""
-    for path in [*Path("runs").glob("*/model.onnx"), *Path("submissions").glob("*.onnx")]:
-        if hashlib.sha256(path.read_bytes()).hexdigest() != submission_id:
-            continue
-        side = Path(f"{path}.json") if Path(f"{path}.json").exists() else path.parent / "results.json"
-        info = json.loads(side.read_text()) if side.exists() else {}
-        seen = info.get("scored_on_seen_images", info.get("full", ""))
-        run = ", ".join(info["runs"]) if "runs" in info else path.parent.name
-        return {"file": path.as_posix(), "run": run, "local_score": info.get("score", ""), "seen_images": seen}
-    return {}
+def describe(path):
+    """What export.py (<file>.json) or train.py (results.json) recorded about a model file."""
+    side = Path(f"{path}.json") if Path(f"{path}.json").exists() else path.parent / "results.json"
+    if not side.exists():
+        raise SystemExit(f"nothing is recorded about {path}: expected {path}.json or {side}")
+    info = json.loads(side.read_text())
+    export = ", ".join(f"{k} {info[k]}" for k in ("readout", "tta", "power", "fp16") if k in info)
+    return {"file": path.as_posix(), "run": ", ".join(info["runs"]) if "runs" in info else path.parent.name,
+            "local_score": info.get("score", ""), "seen_images": info.get("scored_on_seen_images", info.get("full", "")),
+            "note": export}
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--id", default="14a0d1db004396e4", help="our participant id")
+    p.add_argument("--submitted", nargs=2, metavar=("SUBMISSION_ID", "FILE"), help="note which file an upload was")
+    p.add_argument("--note", help="with --submitted: what this upload changes against the previous one")
     a = p.parse_args()
+
+    submissions = read(SUBMISSIONS)
+    if a.submitted:
+        row = next((s for s in submissions if s["submission_id"] == a.submitted[0]), None)
+        if row is None:
+            row = {"submission_id": a.submitted[0], "submitted_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+            submissions.append(row)
+        row.update(describe(Path(a.submitted[1])))
+        row["note"] = "; ".join(filter(None, [a.note, row["note"]]))
+        write(SUBMISSIONS, SUBMISSION_COLUMNS, submissions)
+        print(f"recorded {row['file']} as submission {row['submission_id']}")
 
     with urllib.request.urlopen(URL, timeout=30) as response:
         board = json.load(response)
@@ -66,6 +80,8 @@ def main():
         raise SystemExit(f"participant {a.id} is not on it")
     rank = scored.index(ours) + 1 if ours in scored else None
     print(f"ours: {ours['score']} ({ours['status']}), rank {rank}/{len(scored)}, submitted {ours['submitted_at']}")
+    if ours.get("logs"):
+        print(f"evaluator log: {ours['logs']}")
     if rank and rank > 1:
         print(f"next above: {scored[rank - 2]['score']:.4f}; to reach the top third: {scores[len(scores) // 3 - 1]:.4f}")
 
@@ -76,23 +92,28 @@ def main():
                         "submission_id": ours["submission_id"]})
         write(HISTORY, list(history[0]), history)
 
-    submissions = read(SUBMISSIONS)
     row = next((s for s in submissions if s["submission_id"] == ours["submission_id"]), None)
     if row is None:
-        row = {"submission_id": ours["submission_id"], "submitted_at": ours["submitted_at"]}
+        row = {"submission_id": ours["submission_id"]}
         submissions.append(row)
-        print("new submission recorded")
-    if not row.get("file"):
-        row.update(local_match(ours["submission_id"]))
-        print(f"local file: {row['file']}" if row.get("file") else
-              "no local file has this submission's hash: fill in its row by hand")
+        print("the leaderboard shows an upload that was not recorded: run this again with --submitted <id> <file>")
+    row["submitted_at"] = ours["submitted_at"]
     row["lb_score"] = ours["score"] if ours["score"] is not None else ""
+    submissions.sort(key=lambda s: s["submitted_at"])
     write(SUBMISSIONS, SUBMISSION_COLUMNS, submissions)
 
-    print("\nlocal score vs leaderboard score:")
+    print("\nlocal score -> leaderboard score (change against the upload scored before it):")
+    previous = None
     for s in submissions:
         seen = " (on seen images)" if str(s.get("seen_images")).lower() in ("true", "yes") else ""
-        print(f"  {s['submitted_at'][:10]}  {s.get('run') or '?':<24} local {s.get('local_score') or '?'}{seen}  ->  leaderboard {s['lb_score']}")
+        line = f"  {s['submitted_at'][:10]}  {s.get('file') or s.get('run') or '?':<36} local {s.get('local_score') or '?'}{seen}"
+        if s.get("lb_score"):
+            change = f" ({float(s['lb_score']) - previous:+.4f})" if previous is not None else ""
+            previous = float(s["lb_score"])
+            line += f"  ->  leaderboard {s['lb_score']}{change}"
+        else:
+            line += "  ->  not on the leaderboard (not scored yet, replaced by a later upload, or failed)"
+        print(f"{line}\n      {s.get('note', '')}")
 
 
 if __name__ == "__main__":

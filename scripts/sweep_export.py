@@ -8,11 +8,13 @@ organisers' probe. With several runs the table is sorted by the mean over runs, 
 750 images move by a point or two from noise alone. Pass runs trained in the same mode (all held-out, or all --full).
 
 With --ensemble, the runs' features are also concatenated and scored as one model (needs --fp16 at export to fit
-several encoders in 20 MiB).
+several encoders in 20 MiB). With experiments/domains.json present, each variant's accuracy is also given per domain
+(the mean over the domain's classes, averaged over runs), which shows where a variant gains or loses.
 """
 
 import argparse
 import csv
+import json
 import sys
 from pathlib import Path
 
@@ -31,6 +33,7 @@ READOUTS = ["4a", "3a,4a", "2a,3a,4a", "1a,2a,3a,4a", "4a,4m", "3a,4a,4m", "2a,3
             "2a,3a,4a,2s,3s,4s", "2a,3a,4a,4m,4s"]
 POWERS = [1.0, 0.5]
 REFERENCE = ("4a", "none", 1.0)
+DOMAINS = Path("experiments/domains.json")
 
 
 @torch.no_grad()
@@ -56,8 +59,15 @@ def assemble(feats, readout, tta, power):
     return z if power == 1 else np.clip(z, 0, None) ** power
 
 
-def accuracy(z, y):
-    return float((Ridge().fit(z.astype(np.float32), y).loo_pred == y).mean())
+def correct(z, y):
+    """Per image: does the official probe, fit without that image, predict its class?"""
+    return Ridge().fit(z.astype(np.float32), y).loo_pred == y
+
+
+def by_domain(hit, y, domains):
+    """Mean per-class accuracy within each domain, as scripts/summarize.py reports it."""
+    names = sorted(set(domains.values()))
+    return {n: float(np.mean([hit[y == c].mean() for c in np.unique(y) if domains.get(str(c)) == n])) for n in names}
 
 
 def cell(row, column):
@@ -85,6 +95,7 @@ def main():
     if a.ensemble:
         assert all(np.array_equal(y, labels) for _, y in data), "runs are scored on different images"
 
+    domains = json.loads(DOMAINS.read_text()) if DOMAINS.exists() else {}
     rows = []
     for readout in READOUTS:
         dims = [assemble(f, readout, "none", 1.0).shape[1] for f, _ in data]
@@ -93,11 +104,14 @@ def main():
         for tta in TTA:
             for power in POWERS:
                 zs = [assemble(f, readout, tta, power) for f, _ in data]
-                scores = [accuracy(z, y) for z, (_, y) in zip(zs, data)]
-                row = {"readout": readout, "dims": dims[0], "tta": tta, "power": power, "mean": np.mean(scores),
-                       **{run.name: s for run, s in zip(a.runs, scores)}}
+                hits = [correct(z, y) for z, (_, y) in zip(zs, data)]
+                split = [by_domain(hit, y, domains) for hit, (_, y) in zip(hits, data)]
+                row = {"readout": readout, "dims": dims[0], "tta": tta, "power": power,
+                       "mean": float(np.mean([hit.mean() for hit in hits])),
+                       **{name: float(np.mean([d[name] for d in split])) for name in split[0]},
+                       **{run.name: float(hit.mean()) for run, hit in zip(a.runs, hits)}}
                 if a.ensemble:
-                    row["ensemble"] = accuracy(np.concatenate(zs, 1), labels) if sum(dims) <= 1024 else None
+                    row["ensemble"] = float(correct(np.concatenate(zs, 1), labels).mean()) if sum(dims) <= 1024 else None
                 rows.append(row)
 
     reference = next(r["mean"] for r in rows if (r["readout"], r["tta"], r["power"]) == REFERENCE)
@@ -105,7 +119,8 @@ def main():
         r["delta"] = r["mean"] - reference
     rows.sort(key=lambda r: -r["mean"])
 
-    columns = ["readout", "dims", "tta", "power", "mean", "delta"] + [run.name for run in a.runs]
+    columns = ["readout", "dims", "tta", "power", "mean", "delta", *sorted(set(domains.values()))]
+    columns += [run.name for run in a.runs]
     columns += ["ensemble"] if a.ensemble else []
     shown = rows[: a.top] + [r for r in rows[a.top:] if (r["readout"], r["tta"], r["power"]) == REFERENCE]
     widths = {c: max(len(c), *(len(cell(r, c)) for r in shown)) for c in columns}
