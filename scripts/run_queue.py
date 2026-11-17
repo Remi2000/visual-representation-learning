@@ -39,8 +39,8 @@ def main(queue):
         except Exception as error:
             say(f"could not ask Windows to stay awake: {error}")
 
-    if not quiet():
-        say(f"another run is writing its log; waiting until that has stopped for {QUIET // 60} minutes")
+    say(f"starting in {RECHECK // 60} minutes, unless another run turns out to be training" if quiet() else
+        f"another run is writing its log; waiting until that has stopped for {QUIET // 60} minutes")
     while True:
         if quiet():
             time.sleep(RECHECK)  # a laptop waking from sleep shows old logs for a moment: look twice
