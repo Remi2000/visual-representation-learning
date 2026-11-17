@@ -6,8 +6,8 @@ import torch.nn.functional as F
 
 from src.augment import PRESETS, make_transform
 from src.losses import nt_xent, vicreg
-from src.models import Encoder, Submission
-from src.official import export_onnx
+from src.models import Encoder, Ensemble, Submission, view
+from src.submit import write_onnx
 
 
 def test_nt_xent_matches_a_direct_computation():
@@ -48,10 +48,22 @@ def test_losses_give_the_encoder_gradients(loss_fn):
     assert torch.isfinite(loss) and encoder.stem[0].weight.grad.abs().sum() > 0
 
 
-def test_encoder_readouts():
+def test_readouts_select_stages_and_pooling():
     encoder = Encoder(width=8, stem_stride=2)
     x = torch.randn(2, 3, 96, 96)
-    assert encoder(x).shape == (2, 64) and encoder(x, "multi").shape == (2, 16 + 32 + 64)
+    assert encoder(x).shape == (2, 64)
+    assert Submission(encoder, "last")(x).shape == (2, 64)
+    assert Submission(encoder, "multi")(x).shape == (2, 16 + 32 + 64)
+    assert Submission(encoder, "1a,4a,4m,4s")(x).shape == (2, 8 + 3 * 64)
+    assert torch.equal(Submission(encoder.eval(), "last")(x), encoder(x))
+
+
+def test_the_eight_views_are_distinct_symmetries():
+    x = torch.randn(1, 3, 96, 96)
+    views = [view(x, i) for i in range(8)]
+    assert all(v.shape == x.shape for v in views) and torch.equal(views[0], x) and torch.equal(views[4], x.flip(3))
+    assert all(not torch.equal(views[i], views[j]) for i in range(8) for j in range(i))
+    assert all(torch.allclose(v.sum(), x.sum(), rtol=1e-4) for v in views)
 
 
 @pytest.mark.parametrize("preset", list(PRESETS))
@@ -63,19 +75,40 @@ def test_transforms_give_normalised_96x96_tensors(preset):
     assert x.shape == (3, 96, 96) and x.dtype == torch.float32 and x.min() < 0
 
 
-@pytest.mark.parametrize("readout,tta", [("last", False), ("multi", True)])
-def test_export_meets_the_submission_format(tmp_path, readout, tta):
-    path = str(tmp_path / "model.onnx")
-    export_onnx(Submission(Encoder(width=8, stem_stride=2), readout, tta), path)
-    session = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+@pytest.mark.parametrize("readout,tta,power,fp16", [("last", "none", 1.0, False), ("2a,3a,4a,4m,4s", "d4", 0.5, True)])
+def test_export_meets_the_submission_format(tmp_path, readout, tta, power, fp16):
+    path = tmp_path / "model.onnx"
+    write_onnx(Submission(Encoder(width=8, stem_stride=2), readout, tta, power), path, fp16)
+    session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
     assert [i.name for i in session.get_inputs()] == ["image"]
     for batch in (1, 3):
         out = session.run(None, {"image": np.random.randn(batch, 3, 96, 96).astype(np.float32)})[0]
-        assert out.shape == (batch, 1024) and out.dtype == np.float32
+        assert out.shape == (batch, 1024) and out.dtype == np.float32 and np.isfinite(out).all()
 
 
-def test_flip_averaging_makes_the_embedding_flip_invariant():
-    model = Submission(Encoder(width=8, stem_stride=2), "multi", tta=True).eval()
+def test_fp16_storage_halves_the_file_and_keeps_the_embedding(tmp_path):
+    torch.manual_seed(0)
+    model = Submission(Encoder(width=16, stem_stride=2), "multi").eval()
+    x = torch.randn(4, 3, 96, 96)
+    full = write_onnx(model, tmp_path / "full.onnx")
+    half = write_onnx(model, tmp_path / "half.onnx", fp16=True)
+    assert half < 0.55 * full
+    run = lambda p: ort.InferenceSession(str(tmp_path / p), providers=["CPUExecutionProvider"]).run(None, {"image": x.numpy()})[0]
+    a, b = run("full.onnx"), run("half.onnx")
+    assert np.abs(a - b).max() < 1e-2 * np.abs(a).max()
+
+
+def test_an_ensemble_concatenates_its_members():
+    x = torch.randn(2, 3, 96, 96)
+    a, b = Submission(Encoder(width=8, stem_stride=2)), Submission(Encoder(width=8, stem_stride=2), "multi")
+    assert torch.equal(Ensemble([a, b])(x), torch.cat([a(x), b(x)], 1))
+
+
+@pytest.mark.parametrize("tta", ["flip", "d4"])
+def test_view_averaging_makes_the_embedding_invariant(tta):
+    model = Submission(Encoder(width=8, stem_stride=2), "multi", tta).eval()
     x = torch.randn(2, 3, 96, 96)
     with torch.no_grad():
         assert torch.allclose(model(x), model(x.flip(3)), atol=1e-5)
+        if tta == "d4":
+            assert torch.allclose(model(x), model(x.transpose(2, 3)), atol=1e-5)

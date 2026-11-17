@@ -12,7 +12,7 @@ if not (CHALLENGE / "evaluate.py").is_file():
 sys.path.insert(0, str(CHALLENGE))
 
 import training_data  # noqa: E402
-from evaluate import evaluate  # noqa: E402
+from evaluate import Ridge, embed, evaluate  # noqa: E402
 from export_onnx import MEAN, STD, export_onnx  # noqa: E402
 
-__all__ = ["MEAN", "STD", "evaluate", "export_onnx", "training_data"]
+__all__ = ["MEAN", "STD", "Ridge", "embed", "evaluate", "export_onnx", "training_data"]

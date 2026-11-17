@@ -21,11 +21,7 @@ class Block(nn.Module):
 
 
 class Encoder(nn.Module):
-    """ResNet-18 layout for 96x96 inputs: 3x3 stem, no max-pool, stage widths (w, 2w, 4w, 8w).
-
-    readout="last"  -> stage-4 average pool, 8w features (what the SSL loss trains on)
-    readout="multi" -> stages 2, 3 and 4 average-pooled and concatenated, 14w features
-    """
+    """ResNet-18 layout for 96x96 inputs: 3x3 stem, no max-pool, stage widths (w, 2w, 4w, 8w)."""
 
     def __init__(self, width=32, stem_stride=1):
         super().__init__()
@@ -37,27 +33,74 @@ class Encoder(nn.Module):
         self.stages = nn.ModuleList(stages)
         self.dim = cin
 
-    def forward(self, x, readout="last"):
-        x = self.stem(x)
-        pooled = []
+    def maps(self, x):
+        """The feature map after each of the four stages."""
+        x, out = self.stem(x), []
         for stage in self.stages:
             x = stage(x)
-            pooled.append(x.mean((2, 3)))
-        return pooled[-1] if readout == "last" else torch.cat(pooled[1:], 1)
+            out.append(x)
+        return out
+
+    def forward(self, x):
+        """Stage-4 average pool, 8w features: what the SSL loss trains on."""
+        return self.maps(x)[-1].mean((2, 3))
+
+
+# A readout is a comma-separated list of <stage><pool> tokens, e.g. "2a,3a,4a,4m".
+POOLS = {
+    "a": lambda m: m.mean((2, 3)),  # average over positions
+    "m": lambda m: m.amax((2, 3)),  # max
+    "s": lambda m: m.flatten(2).std(2),  # standard deviation
+}
+READOUTS = {"last": "4a", "multi": "2a,3a,4a"}
+
+# Test-time views: the 8 symmetries of the square. 0 is the image itself, 4 its horizontal flip.
+TTA = {"none": [0], "flip": [0, 4], "d4": list(range(8))}
+
+
+def view(x, i):
+    if i >= 4:
+        x = x.flip(3)
+    k = i % 4
+    if k == 1:
+        return x.transpose(2, 3).flip(2)
+    if k == 2:
+        return x.flip((2, 3))
+    if k == 3:
+        return x.transpose(2, 3).flip(3)
+    return x
+
+
+def pooled(maps, readout):
+    return torch.cat([POOLS[t[1]](maps[int(t[0]) - 1]) for t in READOUTS.get(readout, readout).split(",")], 1)
 
 
 class Submission(nn.Module):
-    """What gets exported: the encoder with a fixed readout, optionally averaged over a horizontal flip."""
+    """What gets exported: pooled stage features, averaged over test-time views, then power-normalised.
 
-    def __init__(self, encoder, readout="last", tta=False):
+    power < 1 (0.5 is the usual choice) compresses the heavy right tail of pooled ReLU features, which a
+    linear probe on standardised features is sensitive to.
+    """
+
+    def __init__(self, encoder, readout="last", tta="none", power=1.0):
         super().__init__()
-        self.encoder, self.readout, self.tta = encoder, readout, tta
+        self.encoder, self.readout, self.tta, self.power = encoder, readout, tta, power
 
     def forward(self, x):
-        z = self.encoder(x, self.readout)
-        if self.tta:
-            z = (z + self.encoder(x.flip(3), self.readout)) / 2
-        return z
+        views = [pooled(self.encoder.maps(view(x, i)), self.readout) for i in TTA[self.tta]]
+        z = sum(views) / len(views)
+        return z if self.power == 1 else z.clamp_min(0).pow(self.power)
+
+
+class Ensemble(nn.Module):
+    """Several submissions side by side: their features are concatenated."""
+
+    def __init__(self, members):
+        super().__init__()
+        self.members = nn.ModuleList(members)
+
+    def forward(self, x):
+        return torch.cat([m(x) for m in self.members], 1)
 
 
 def projector(in_dim, hidden, out_dim):

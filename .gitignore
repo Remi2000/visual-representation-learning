@@ -226,3 +226,4 @@ submissions/
 *.onnx
 *.pt
 *.parquet
+class_sheet.png

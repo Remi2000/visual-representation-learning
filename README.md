@@ -52,10 +52,35 @@ measured on unseen images and comparable across runs. Labels never enter the tra
 | `--method` | `simclr` | or `vicreg` |
 | `--aug` | `standard` | or `preserving` (larger crops, weaker colour jitter, no grayscale) |
 | `--rot90` | off | vertical flips and 90-degree rotations |
-| `--width` | 32 | 2.80M parameters, 10.7 MiB. 40 gives 4.37M and 16.7 MiB; 44 is over the cap |
+| `--width` | 32 | 2.80M parameters, 10.7 MiB. 40 gives 4.37M and 16.7 MiB; with `--fp16`, 60 gives 9.82M and 18.7 MiB |
 | `--stem-stride` | 1 | 2 is about 4x cheaper, at lower feature resolution |
 | `--epochs`, `--batch-size`, `--lr` | 200, 128, 3e-4 | AdamW, 10 warm-up epochs, cosine decay |
-| `--readout`, `--tta` | `last`, off | features written to `model.onnx` |
+| `--readout` | `last` | features written to `model.onnx`: `last`, `multi`, or stage+pool tokens such as `2a,3a,4a,4m` (a = average, m = max, s = std) |
+| `--tta` | `none` | `flip` or `d4`: average the features over test-time views |
+| `--power` | 1 | 0.5 takes the square root of the pooled features |
+| `--fp16` | off | store the weights in float16: half the file, same float32 computation |
+
+## Tracing what changed the score
+
+The leaderboard refreshes once a day and counts only the latest upload, so decisions are made on the held-out
+score and the leaderboard is used to check that the held-out score can be trusted.
+
+1. **One change per run.** Every run is the baseline `r0` plus one difference. `config.json` records the settings,
+   the git commit, the machine and the GPU.
+2. **Know the noise.** Run the baseline with three seeds (`--seed 17/29/43`). Their spread is what a difference has
+   to beat.
+3. **Read the table.** `uv run python scripts/summarize.py` lists every run with what it changed, its score, the
+   difference to the baseline mean, and whether that is outside the noise. It merges into `experiments/runs.csv`.
+4. **Sweep the export for free.** `uv run python scripts/sweep_export.py runs/r0 runs/r0_s29 runs/r0_s43` scores
+   90 readout variants of the same weights in a minute or two and writes `experiments/export_sweep.csv`.
+5. **Tie each upload to a file.** `export.py` and `train.py` record the SHA-256 of what they write.
+   `uv run python scripts/leaderboard.py` reads the public leaderboard, appends our score and rank to
+   `experiments/leaderboard.csv`, and keeps `experiments/submissions.csv`: the local score next to the leaderboard
+   score for every submission.
+
+`uv run python scripts/class_sheet.py` writes a contact sheet of the labelled images by class. With a class to
+domain map in `experiments/domains.json` (`{"0": "galaxy", ...}`), `summarize.py` also reports the accuracy per
+domain, which shows where a change helped. Commit the `experiments/*.csv` files with the code that produced them.
 
 ## Submitting
 
@@ -65,8 +90,8 @@ uv run python challenge/test_submission.py runs/final/model.onnx   # must pass b
 ```
 
 `--full` trains on all 7,500 images, so its score is on images the encoder has seen and is only a sanity check.
-To export another variant of an existing run without retraining:
-`uv run export.py runs/r0 --readout multi --tta --out submissions/r0_multi_tta.onnx`.
+To export another variant of existing runs without retraining (several runs make an ensemble):
+`uv run export.py runs/r0 --readout multi --tta flip --out submissions/r0_multi_flip.onnx`.
 
 The leaderboard counts the **latest** successfully evaluated upload, not the best one, and allows five uploads a
 day. Keep every uploaded file, and only upload a model whose held-out score beats the current one.
@@ -75,11 +100,13 @@ day. Keep every uploaded file, and only upload a model whose held-out score beat
 
 ```text
 train.py            training, periodic scoring, export
-export.py           re-export a checkpoint with another readout
-src/models.py       encoder, submission wrapper, projector
+export.py           re-export checkpoints with another readout, or as an ensemble
+src/models.py       encoder, readouts, submission wrapper, projector
+src/submit.py       ONNX writing, float16 storage, per-class accuracy
 src/augment.py      augmentation presets and the two-view dataset
 src/losses.py       SimCLR (NT-Xent) and VICReg
 src/official.py     imports from the challenge/ submodule
 tests/              loss, export and format checks
-scripts/train.sbatch
+scripts/            run table, export sweep, leaderboard tracker, class sheet, job scripts
+experiments/        tracked results: runs.csv, export_sweep.csv, leaderboard.csv, submissions.csv
 ```

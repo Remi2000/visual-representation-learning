@@ -14,7 +14,9 @@ import argparse
 import copy
 import json
 import math
+import platform
 import random
+import subprocess
 import time
 from pathlib import Path
 
@@ -24,16 +26,25 @@ from torch.utils.data import DataLoader
 
 from src.augment import PRESETS, TwoViews, make_transform
 from src.losses import nt_xent, vicreg
-from src.models import Encoder, Submission, projector
-from src.official import evaluate, export_onnx, training_data
-
-READOUTS = ("last", "multi")
-SIZE_CAP = 20 * 2**20
+from src.models import READOUTS, TTA, Encoder, Submission, projector
+from src.official import evaluate, training_data
+from src.submit import SIZE_CAP, per_class_accuracy, sha256, write_onnx
 
 
-def score(encoder, path, data, readout, tta):
-    export_onnx(Submission(copy.deepcopy(encoder), readout, tta), str(path))  # export_onnx moves its model to CPU
+def score(encoder, path, data, readout, tta, power=1.0, fp16=False):
+    # export moves its model to CPU, so it gets a copy
+    write_onnx(Submission(copy.deepcopy(encoder), readout, tta, power), path, fp16)
     return evaluate(str(path), str(data))["score"]
+
+
+def provenance():
+    """Where and from which code a run was made, so any score can be traced back to both."""
+    try:
+        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+    except OSError:
+        commit = ""
+    gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else ""
+    return {"commit": commit, "host": platform.node(), "torch": torch.__version__, "gpu": gpu}
 
 
 def parse_args():
@@ -55,8 +66,12 @@ def parse_args():
     p.add_argument("--stem-stride", type=int, default=1, choices=[1, 2])
     p.add_argument("--proj-hidden", type=int, default=512)
     p.add_argument("--proj-dim", type=int, default=256)
-    p.add_argument("--readout", choices=READOUTS, default="last", help="features exported to model.onnx")
-    p.add_argument("--tta", action="store_true", help="average the exported features over a horizontal flip")
+    p.add_argument("--readout", default="last",
+                   help="features exported to model.onnx: last, multi, or stage+pool tokens such as 2a,3a,4a,4m")
+    p.add_argument("--tta", nargs="?", const="flip", default="none", choices=list(TTA),
+                   help="average the exported features over test-time views (--tta alone means flip)")
+    p.add_argument("--power", type=float, default=1.0, help="power normalisation of the exported features")
+    p.add_argument("--fp16", action="store_true", help="store the exported weights in float16 (half the file size)")
     p.add_argument("--eval-every", type=int, default=20)
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--seed", type=int, default=17)
@@ -66,7 +81,7 @@ def parse_args():
 def main():
     a = parse_args()
     run = Path("runs") / a.name
-    ckpt_path, log_path = run / "checkpoint.pt", run / "log.jsonl"
+    ckpt_path, log_path, model = run / "checkpoint.pt", run / "log.jsonl", run / "model.onnx"
     if log_path.exists() and not a.resume:
         raise SystemExit(f"{run} already holds a run. Pick another --name, or pass --resume to continue it.")
     run.mkdir(parents=True, exist_ok=True)
@@ -108,11 +123,12 @@ def main():
             obj.load_state_dict(state[key])
         start = state["epoch"] + 1
     else:
-        (run / "config.json").write_text(json.dumps(vars(a), indent=1))
+        (run / "config.json").write_text(json.dumps({**vars(a), **provenance()}, indent=1))
     n_params = sum(p.numel() for p in encoder.parameters())
     print(f"{device}: {len(images)} training images, {len(loader)} steps/epoch, encoder {n_params / 1e6:.2f}M "
           f"parameters, scoring on {eval_data}", flush=True)
 
+    final = None
     for epoch in range(start, a.epochs + 1):
         encoder.train()
         head.train()
@@ -134,7 +150,7 @@ def main():
         row = {"epoch": epoch, **{k: round(v / len(loader), 4) for k, v in sums.items()},
                "seconds": round(time.time() - t0, 1)}
         if epoch % a.eval_every == 0 or epoch == a.epochs:
-            row["score"] = round(score(encoder, run / "model.onnx", eval_data, a.readout, a.tta), 4)
+            row["score"] = final = round(score(encoder, model, eval_data, a.readout, a.tta, a.power, a.fp16), 4)
             torch.save({"encoder": encoder.state_dict(), "head": head.state_dict(), "opt": opt.state_dict(),
                         "sched": sched.state_dict(), "scaler": scaler.state_dict(), "epoch": epoch, "args": vars(a)},
                        ckpt_path)
@@ -143,13 +159,17 @@ def main():
             f.write(json.dumps(row) + "\n")
 
     # Same weights, every export variant: a free ablation of the readout and the flip averaging.
-    variants = {f"{r}{'+tta' if t else ''}": round(score(encoder, run / "variant.onnx", eval_data, r, t), 4)
-                for r in READOUTS for t in (False, True)}
+    variants = {f"{r}{'+tta' if t == 'flip' else ''}": round(score(encoder, run / "variant.onnx", eval_data, r, t), 4)
+                for r in READOUTS for t in ("none", "flip")}
     (run / "variant.onnx").unlink()
-    size = (run / "model.onnx").stat().st_size
-    (run / "results.json").write_text(json.dumps({"variants": variants, "onnx_bytes": size, "full": a.full}, indent=1))
+    if final is None:  # resumed after the last epoch
+        final = round(score(encoder, model, eval_data, a.readout, a.tta, a.power, a.fp16), 4)
+    size = model.stat().st_size
+    (run / "results.json").write_text(json.dumps({
+        "score": final, "full": a.full, "variants": variants, "onnx_bytes": size, "sha256": sha256(model),
+        "per_class": per_class_accuracy(model, eval_data)}, indent=1))
     print(f"scores by export variant: {variants}")
-    print(f"{run / 'model.onnx'} ({a.readout}{'+tta' if a.tta else ''}): {size / 2**20:.1f} MiB"
+    print(f"{model} ({a.readout}, tta {a.tta}): score {final}, {size / 2**20:.1f} MiB"
           + ("  OVER THE 20 MiB CAP" if size > SIZE_CAP else ""))
 
 
