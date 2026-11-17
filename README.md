@@ -56,7 +56,7 @@ measured on unseen images and comparable across runs. Labels never enter the tra
 | `--stem-stride` | 1 | 2 is about 4x cheaper, at lower feature resolution |
 | `--epochs`, `--batch-size`, `--lr` | 200, 128, 3e-4 | AdamW, 10 warm-up epochs, cosine decay |
 | `--readout` | `last` | features written to `model.onnx`: `last`, `multi`, or stage+pool tokens such as `2a,3a,4a,4m` (a = average, m = max, s = std) |
-| `--tta` | `none` | `flip` or `d4`: average the features over test-time views |
+| `--tta` | `none` | `flip` or `d4`: average the features over test-time views; `flip+d4`: both averages, concatenated |
 | `--power` | 1 | 0.5 takes the square root of the pooled features |
 | `--fp16` | off | store the weights in float16: half the file, same float32 computation |
 
@@ -72,7 +72,7 @@ score and the leaderboard is used to check that the held-out score can be truste
 3. **Read the table.** `uv run python scripts/summarize.py` lists every run with what it changed, its score, the
    difference to the baseline mean, and whether that is outside the noise. It merges into `experiments/runs.csv`.
 4. **Sweep the export for free.** `uv run python scripts/sweep_export.py runs/r0 runs/r0_s29 runs/r0_s43` scores
-   90 readout variants of the same weights in a minute or two and writes `experiments/export_sweep.csv`.
+   about 100 export variants of the same weights in a minute or two and writes `experiments/export_sweep.csv`.
 5. **Tie each upload to a file.** The upload page answers with a submission id. Note it straight away:
    `uv run python scripts/leaderboard.py --submitted <id> submissions/x.onnx --note "what changed"`. After each
    refresh, `uv run python scripts/leaderboard.py` appends our score and rank to `experiments/leaderboard.csv` and

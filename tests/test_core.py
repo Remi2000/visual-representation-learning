@@ -104,6 +104,14 @@ def test_an_ensemble_concatenates_its_members():
     assert torch.equal(Ensemble([a, b])(x), torch.cat([a(x), b(x)], 1))
 
 
+def test_flip_plus_d4_concatenates_the_two_averages():
+    encoder = Encoder(width=8, stem_stride=2).eval()
+    x = torch.randn(2, 3, 96, 96)
+    with torch.no_grad():
+        both, flip, d4 = (Submission(encoder, "multi", t)(x) for t in ("flip+d4", "flip", "d4"))
+    assert torch.equal(both, torch.cat([flip, d4], 1))
+
+
 @pytest.mark.parametrize("tta", ["flip", "d4"])
 def test_view_averaging_makes_the_embedding_invariant(tta):
     model = Submission(Encoder(width=8, stem_stride=2), "multi", tta).eval()

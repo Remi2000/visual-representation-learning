@@ -55,7 +55,7 @@ def pooled_features(run, device):
 
 
 def assemble(feats, readout, tta, power):
-    z = np.concatenate([feats[t][TTA[tta]].mean(0) for t in readout.split(",")], 1)
+    z = np.concatenate([feats[t][group].mean(0) for group in TTA[tta] for t in readout.split(",")], 1)
     return z if power == 1 else np.clip(z, 0, None) ** power
 
 
@@ -98,10 +98,10 @@ def main():
     domains = json.loads(DOMAINS.read_text()) if DOMAINS.exists() else {}
     rows = []
     for readout in READOUTS:
-        dims = [assemble(f, readout, "none", 1.0).shape[1] for f, _ in data]
-        if max(dims) > 1024:
-            continue
         for tta in TTA:
+            dims = [assemble(f, readout, tta, 1.0).shape[1] for f, _ in data]
+            if max(dims) > 1024:
+                continue
             for power in POWERS:
                 zs = [assemble(f, readout, tta, power) for f, _ in data]
                 hits = [correct(z, y) for z, (_, y) in zip(zs, data)]
