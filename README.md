@@ -44,13 +44,18 @@ epochs), `checkpoint.pt`, `model.onnx`, and `results.json` with the score of eve
 (`last`/`multi` readout, with and without flip averaging) from the same weights. An interrupted run continues
 with the same command plus `--resume`. On Oscar: `sbatch scripts/train.sbatch --name r0`.
 
+To train several runs unattended on one machine, give them to `scripts/run_queue.py`, one quoted argument per run:
+`uv run python scripts/run_queue.py "r0_vicreg --method vicreg" "r0_t05 --temperature 0.5"`. It skips finished
+runs and continues interrupted ones from their checkpoint, so after a crash or a reboot the same command picks up
+where it stopped.
+
 Without `--full`, the ~750 labelled images are held out of training and used only for scoring, so scores are
 measured on unseen images and comparable across runs. Labels never enter the training objective.
 
 | Option | Default | Notes |
 |---|---|---|
 | `--method` | `simclr` | or `vicreg` |
-| `--aug` | `standard` | or `preserving` (larger crops, weaker colour jitter, no grayscale) |
+| `--aug` | `standard` | `preserving` is weaker (larger crops, less colour jitter, no grayscale); `strong` is the SimCLR paper's recipe (smaller crops, more jitter, blur) |
 | `--rot90` | off | vertical flips and 90-degree rotations |
 | `--width` | 32 | 2.80M parameters, 10.7 MiB. 40 gives 4.37M and 16.7 MiB; with `--fp16`, 60 gives 9.82M and 18.7 MiB |
 | `--stem-stride` | 1 | 2 is about 4x cheaper, at lower feature resolution |
