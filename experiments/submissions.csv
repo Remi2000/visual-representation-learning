@@ -1,2 +1,3 @@
 submission_id,submitted_at,lb_score,file,run,local_score,seen_images,note
 2a442e19ee4582953a6dbd2a973d02087d183e0e989985c6fb649cb5a05f8ed1,2026-11-16T22:51:50.542Z,0.6013,,first,0.7147,True,"SimCLR baseline (R0 settings), 200 epochs, --full, last-layer readout"
+612b5bd1dcb0846aeb7bd4485cf6ee046bc75ae6a540a75cb677fe8042ccbdb7,2026-11-17T15:32:11.755Z,0.6177,runs/e800_full/model.onnx,e800_full,0.748,True,"800 epochs instead of 200, export unchanged"
