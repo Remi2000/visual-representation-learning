@@ -4,9 +4,9 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from src.augment import PRESETS, make_transform
-from src.losses import nt_xent, vicreg
-from src.models import Encoder, Ensemble, Submission, view
+from src.augment import LOCAL_SCALE, LOCAL_SIZE, PRESETS, Views, make_transform
+from src.losses import lejepa, nt_xent, sigreg, vicreg
+from src.models import Encoder, Ensemble, Submission, projector, view
 from src.submit import write_onnx
 
 
@@ -48,6 +48,44 @@ def test_losses_give_the_encoder_gradients(loss_fn):
     assert torch.isfinite(loss) and encoder.stem[0].weight.grad.abs().sum() > 0
 
 
+def test_sigreg_is_smallest_for_a_standard_gaussian():
+    torch.manual_seed(0)
+    z = torch.randn(1, 512, 16)
+    gaussian = sigreg(z)
+    # For Gaussian data the statistic's expectation is the integral of w(t) (1 - exp(-t^2)) dt = sqrt(2 pi) (1 - 1/sqrt 3).
+    assert gaussian == pytest.approx((2 * torch.pi) ** 0.5 * (1 - 3**-0.5), rel=0.2)
+    collapsed, scaled, shifted, rank_one = torch.zeros_like(z), 3 * z, z + 2, z[..., :1].expand_as(z)
+    assert all(sigreg(other) > 10 * gaussian for other in (collapsed, scaled, shifted, rank_one))
+
+
+def test_lejepa_terms_and_gradients():
+    torch.manual_seed(0)
+    z = torch.randn(64, 1, 16).expand(64, 4, 16)
+    assert lejepa(z, 2)[1]["inv"] == 0  # identical views predict their mean exactly
+    views = torch.randn(64, 4, 16)
+    centre = views[:, :2].mean(1, keepdim=True)  # the target is the mean of the two full-size views only
+    assert lejepa(views, 2)[1]["inv"] == pytest.approx((views - centre).square().mean().item())
+    encoder, head = Encoder(width=8, stem_stride=2), projector(64, 32, 16, layers=3)
+    out = [head(encoder(torch.randn(16, 3, size, size))).unflatten(0, (8, 2)) for size in (96, 48)]
+    loss, _ = lejepa(torch.cat(out, 1), 2)
+    loss.backward()
+    assert torch.isfinite(loss) and encoder.stem[0].weight.grad.abs().sum() > 0
+
+
+def test_projector_depth():
+    assert [m.out_features for m in projector(64, 128, 16, layers=3) if isinstance(m, torch.nn.Linear)] == [128, 128, 16]
+    assert [m.out_features for m in projector(64, 128, 16) if isinstance(m, torch.nn.Linear)] == [128, 16]
+
+
+def test_views_come_as_one_stack_per_size():
+    from PIL import Image
+
+    image = Image.fromarray(np.random.default_rng(0).integers(0, 255, (96, 96, 3), dtype=np.uint8))
+    groups = [(make_transform("strong"), 2), (make_transform("strong", size=LOCAL_SIZE, scale=LOCAL_SCALE), 3)]
+    full, local = Views([image], groups)[0]
+    assert full.shape == (2, 3, 96, 96) and local.shape == (3, 3, 48, 48) and not torch.equal(full[0], full[1])
+
+
 def test_readouts_select_stages_and_pooling():
     encoder = Encoder(width=8, stem_stride=2)
     x = torch.randn(2, 3, 96, 96)
@@ -84,6 +122,20 @@ def test_export_meets_the_submission_format(tmp_path, readout, tta, power, fp16)
     for batch in (1, 3):
         out = session.run(None, {"image": np.random.randn(batch, 3, 96, 96).astype(np.float32)})[0]
         assert out.shape == (batch, 1024) and out.dtype == np.float32 and np.isfinite(out).all()
+
+
+def test_upscaled_input_exports_with_a_dynamic_batch(tmp_path):
+    torch.manual_seed(0)
+    encoder = Encoder(width=8, stem_stride=2).eval()
+    write_onnx(Submission(encoder, "multi", "flip", size=128), tmp_path / "model.onnx")
+    session = ort.InferenceSession(str(tmp_path / "model.onnx"), providers=["CPUExecutionProvider"])
+    for batch in (1, 3):
+        x = torch.randn(batch, 3, 96, 96)
+        big = F.interpolate(x, size=(128, 128), mode="bilinear", align_corners=False)
+        with torch.no_grad():
+            expected = Submission(encoder, "multi", "flip")(big)
+        out = session.run(None, {"image": x.numpy()})[0]
+        assert np.allclose(out[:, :expected.shape[1]], expected.numpy(), rtol=1e-3, atol=1e-4)
 
 
 def test_fp16_storage_halves_the_file_and_keeps_the_embedding(tmp_path):

@@ -1,4 +1,5 @@
-"""SSL objectives. Each takes the projections of two views, [B, D] each, and returns (loss, parts to log)."""
+"""SSL objectives. Each returns (loss, parts to log). SimCLR and VICReg take the projections of two views,
+[B, D] each; LeJEPA takes any number of views at once, [B, V, D]."""
 
 import torch
 import torch.nn.functional as F
@@ -28,3 +29,30 @@ def vicreg(z1, z2, inv_w=25.0, var_w=25.0, cov_w=1.0):
     (v1, c1), (v2, c2) = var_cov(z1), var_cov(z2)
     var, cov = (v1 + v2) / 2, c1 + c2
     return inv_w * inv + var_w * var + cov_w * cov, {"inv": inv.item(), "var": var.item(), "cov": cov.item()}
+
+
+def sigreg(z, directions=256, knots=17, t_max=3.0):
+    """Sketched isotropic Gaussian regularisation (Balestriero & LeCun, 2025), as in the authors' minimal example.
+
+    z is [V, N, D]. Each view's N projections are projected onto random unit directions, and along each direction
+    their empirical characteristic function is compared with that of a standard Gaussian (the Epps-Pulley test,
+    integrated over t in [0, t_max] by the trapezoid rule and doubled, since the integrand is even).
+    """
+    t = torch.linspace(0, t_max, knots, device=z.device)
+    gaussian_cf = torch.exp(-t.square() / 2)
+    weights = torch.full((knots,), 2 * t_max / (knots - 1), device=z.device)
+    weights[[0, -1]] /= 2
+    a = torch.randn(z.shape[-1], directions, device=z.device)
+    x_t = (z @ (a / a.norm(dim=0))).unsqueeze(-1) * t  # [V, N, directions, knots]
+    err = (x_t.cos().mean(-3) - gaussian_cf).square() + x_t.sin().mean(-3).square()
+    return ((err @ (weights * gaussian_cf)) * z.shape[-2]).mean()
+
+
+def lejepa(z, n_global, lam=0.02):
+    """LeJEPA: every view predicts the mean projection of the image's full-size views, plus SIGReg on each view.
+
+    z is [B, V, D] with the n_global full-size views first. No stop-gradient, teacher or predictor.
+    """
+    inv = (z - z[:, :n_global].mean(1, keepdim=True)).square().mean()
+    reg = sigreg(z.transpose(0, 1))
+    return (1 - lam) * inv + lam * reg, {"inv": inv.item(), "sigreg": reg.item()}

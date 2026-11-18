@@ -2,6 +2,7 @@
 
     python export.py runs/r0 --readout multi --tta flip --out submissions/r0_multi_flip.onnx
     python export.py runs/a runs/b --readout 2a,3a,4a --fp16 --out submissions/ab.onnx     # an ensemble
+    python export.py runs/r0 --readout 2a,3a,4a,4s --tta flip --size 128 --out submissions/r0_128.onnx
 
 A readout is last, multi, or stage+pool tokens (a = average, m = max, s = std), e.g. 2a,3a,4a,4m.
 Writes <out>.json next to the model with how it was made, its score and its SHA-256.
@@ -35,20 +36,21 @@ def main():
     p.add_argument("--readout", default="last")
     p.add_argument("--tta", default="none", choices=list(TTA))
     p.add_argument("--power", type=float, default=1.0)
+    p.add_argument("--size", type=int, default=96, help="upscale the 96-pixel image to this size before the encoder")
     p.add_argument("--fp16", action="store_true", help="store weights in float16 (half the file size)")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--data", default=None, help="parquet to score on (default: the first run's scoring set)")
     a = p.parse_args()
 
     loaded = [load(run) for run in a.runs]
-    members = [Submission(encoder, a.readout, a.tta, a.power) for encoder, _ in loaded]
+    members = [Submission(encoder, a.readout, a.tta, a.power, a.size) for encoder, _ in loaded]
     a.out.parent.mkdir(parents=True, exist_ok=True)
     size = write_onnx(members[0] if len(members) == 1 else Ensemble(members), a.out, a.fp16)
 
     cfg = loaded[0][1]["args"]
     result = evaluate(str(a.out), str(a.data or scoring_data(a.runs[0], cfg)))
     record = {"runs": [str(r) for r in a.runs], "epochs": [s["epoch"] for _, s in loaded], "readout": a.readout,
-              "tta": a.tta, "power": a.power, "fp16": a.fp16, "score": round(result["score"], 4),
+              "tta": a.tta, "power": a.power, "size": a.size, "fp16": a.fp16, "score": round(result["score"], 4),
               "scored_on_seen_images": bool(cfg["full"]), "images": result["images"],
               "MiB": round(size / 2**20, 2), "sha256": sha256(a.out)}
     Path(f"{a.out}.json").write_text(json.dumps(record, indent=1))

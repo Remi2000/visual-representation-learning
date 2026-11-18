@@ -21,7 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 NOT_A_CHANGE = {"name", "resume", "data", "workers", "eval_every", "full", "commit", "host", "torch", "gpu"}
-DEFAULTS = {"power": 1.0, "fp16": False, "tta": "none"}
+DEFAULTS = {"power": 1.0, "fp16": False, "tta": "none", "views": 2, "local_views": 0, "lam": 0.02, "proj_layers": 2}
 CSV = Path("experiments/runs.csv")
 DOMAINS = Path("experiments/domains.json")
 
@@ -88,9 +88,12 @@ def main():
             accs = [acc for c, acc in r["per_class"].items() if domains.get(str(c)) == name]
             r[name] = round(statistics.mean(accs), 4) if accs else None
 
+    for r in rows:  # a run trained without one domain: its accuracy on that domain, i.e. on classes it never saw
+        r["unseen"] = r.get(r["cfg"].get("exclude_domain"))
+
     rows.sort(key=lambda r: (r["mode"] == "full", not r["is_baseline"], -(r["score"] or 0)))
     columns = ["run", "mode", "changes", "epochs", "score", "delta", "verdict", "best_variant", "best_score",
-               *names, "s_per_epoch", "MiB", "host", "commit"]
+               *names, "unseen", "s_per_epoch", "MiB", "host", "commit"]
     table = [[("" if r[c] is None else f"{r[c]:+.4f}" if c == "delta" else str(r[c])) for c in columns] for r in rows]
     widths = [max(len(c), *(len(line[i]) for line in table)) for i, c in enumerate(columns)]
     print("  ".join(c.ljust(w) for c, w in zip(columns, widths)))
@@ -101,6 +104,18 @@ def main():
         print(f"\nbaseline {a.baseline}: {mean:.4f} over {len(group)} seed(s){spread}")
     else:
         print(f"\nno finished baseline run named {a.baseline}: deltas need one")
+
+    # Leave-one-domain-out: runs that differ only in the excluded domain form a set; its mean is the transfer score.
+    sets = {}
+    for r in rows:
+        if r["unseen"] is not None:
+            rest = tuple((k, setting(r["cfg"], k)) for k in keys if k != "exclude_domain")
+            sets.setdefault(rest, {})[r["cfg"]["exclude_domain"]] = r
+    for members in sets.values():
+        if len(members) == len(names):
+            unseen = {d: r["unseen"] for d, r in sorted(members.items())}
+            print(f"unseen-domain score {statistics.mean(unseen.values()):.4f}  ("
+                  + ", ".join(f"{d} {v}" for d, v in unseen.items()) + f")  runs: {', '.join(r['run'] for r in members.values())}")
 
     merged = {}
     if CSV.exists():

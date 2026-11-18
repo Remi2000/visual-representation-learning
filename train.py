@@ -2,6 +2,8 @@
 
     python train.py --name r0                                    # develop: SimCLR, standard augmentation
     python train.py --name r3 --method vicreg --aug preserving   # the other corner of the 2x2
+    python train.py --name lj --method lejepa --views 4 --aug strong --lr 1e-3 --weight-decay 0.05 \
+                    --proj-layers 3 --proj-hidden 2048 --proj-dim 16      # LeJEPA as in its authors' example
     python train.py --name final --full --readout multi --tta    # train on all images, for a submission
 
 Labels are never used for training. Without --full, the ~750 labelled images are removed from the training set
@@ -24,8 +26,8 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from src.augment import PRESETS, TwoViews, make_transform
-from src.losses import nt_xent, vicreg
+from src.augment import GLOBAL_SCALE, LOCAL_SCALE, LOCAL_SIZE, PRESETS, Views, make_transform
+from src.losses import lejepa, nt_xent, vicreg
 from src.models import READOUTS, TTA, Encoder, Submission, projector
 from src.official import evaluate, training_data
 from src.submit import SIZE_CAP, per_class_accuracy, sha256, write_onnx
@@ -52,8 +54,15 @@ def parse_args():
     p.add_argument("--name", required=True, help="run directory under runs/")
     p.add_argument("--resume", action="store_true", help="continue runs/<name>/checkpoint.pt")
     p.add_argument("--full", action="store_true", help="train on all images, including the labelled ones")
+    p.add_argument("--exclude-domain", choices=["galaxy", "natural", "satellite"],
+                   help="leave this domain out of training, so its score measures transfer to unseen classes "
+                        "(domains from experiments/image_domains.txt, see scripts/predict_domains.py)")
     p.add_argument("--data", default=None, help="train.parquet (default: challenge/data/, downloaded if missing)")
-    p.add_argument("--method", choices=["simclr", "vicreg"], default="simclr")
+    p.add_argument("--method", choices=["simclr", "vicreg", "lejepa"], default="simclr")
+    p.add_argument("--views", type=int, default=2, help="full-size views per image (LeJEPA takes any number)")
+    p.add_argument("--local-views", type=int, default=0,
+                   help="multi-crop, LeJEPA only: extra 48-pixel views of small crops; full-size crops then cover 30-100%%")
+    p.add_argument("--lam", type=float, default=0.02, help="LeJEPA only: weight of SIGReg against the prediction loss")
     p.add_argument("--aug", choices=list(PRESETS), default="standard")
     p.add_argument("--rot90", action="store_true", help="add vertical flips and 90-degree rotations")
     p.add_argument("--epochs", type=int, default=200)
@@ -66,6 +75,7 @@ def parse_args():
     p.add_argument("--stem-stride", type=int, default=1, choices=[1, 2])
     p.add_argument("--proj-hidden", type=int, default=512)
     p.add_argument("--proj-dim", type=int, default=256)
+    p.add_argument("--proj-layers", type=int, default=2, help="linear layers in the projector")
     p.add_argument("--readout", default="last",
                    help="features exported to model.onnx: last, multi, or stage+pool tokens such as 2a,3a,4a,4m")
     p.add_argument("--tta", nargs="?", const="flip", default="none", choices=list(TTA),
@@ -80,6 +90,10 @@ def parse_args():
 
 def main():
     a = parse_args()
+    if a.full and a.exclude_domain:
+        raise SystemExit("--exclude-domain is a validation mode; it makes no sense together with --full")
+    if a.method != "lejepa" and (a.views, a.local_views) != (2, 0):
+        raise SystemExit(f"{a.method} is defined on two full-size views; --views and --local-views are for lejepa")
     run = Path("runs") / a.name
     ckpt_path, log_path, model = run / "checkpoint.pt", run / "log.jsonl", run / "model.onnx"
     if log_path.exists() and not a.resume:
@@ -100,21 +114,29 @@ def main():
         train_idx = np.flatnonzero(labels == training_data.UNLABELLED)
         eval_data = run / "holdout.parquet"
         ds.select(np.flatnonzero(labels != training_data.UNLABELLED)).to_parquet(str(eval_data))
+    if a.exclude_domain:
+        domain = Path("experiments/image_domains.txt").read_text().strip()  # one letter per image
+        assert len(domain) == len(ds), "experiments/image_domains.txt does not match the training data"
+        train_idx = train_idx[[domain[i] != a.exclude_domain[0] for i in train_idx]]
     images = [im.convert("RGB") for im in ds.select(train_idx)["image"]]
-    loader = DataLoader(TwoViews(images, make_transform(a.aug, a.rot90)), a.batch_size, shuffle=True, drop_last=True,
+    groups = [(make_transform(a.aug, a.rot90, scale=GLOBAL_SCALE if a.local_views else None), a.views)]
+    if a.local_views:
+        groups.append((make_transform(a.aug, a.rot90, LOCAL_SIZE, LOCAL_SCALE), a.local_views))
+    loader = DataLoader(Views(images, groups), a.batch_size, shuffle=True, drop_last=True,
                         num_workers=a.workers, persistent_workers=a.workers > 0,
                         generator=torch.Generator().manual_seed(a.seed))
 
     encoder = Encoder(a.width, a.stem_stride).to(device)
-    head = projector(encoder.dim, a.proj_hidden, a.proj_dim).to(device)
+    head = projector(encoder.dim, a.proj_hidden, a.proj_dim, a.proj_layers).to(device)
     params = list(encoder.parameters()) + list(head.parameters())
     opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=a.weight_decay)
     total, warmup = a.epochs * len(loader), a.warmup_epochs * len(loader)
     sched = torch.optim.lr_scheduler.LambdaLR(
-        opt, lambda s: (s + 1) / warmup if s < warmup else 0.5 * (1 + math.cos(math.pi * (s - warmup) / (total - warmup))))
+        opt, lambda s: (s + 1) / warmup if s < warmup else 0.5 * (1 + math.cos(math.pi * (s - warmup) / max(1, total - warmup))))
     amp = device == "cuda"
     scaler = torch.amp.GradScaler(enabled=amp)
-    loss_fn = (lambda z1, z2: nt_xent(z1, z2, a.temperature)) if a.method == "simclr" else vicreg
+    loss_fn = {"simclr": lambda z: nt_xent(z[:, 0], z[:, 1], a.temperature), "vicreg": lambda z: vicreg(z[:, 0], z[:, 1]),
+               "lejepa": lambda z: lejepa(z, a.views, a.lam)}[a.method]
 
     start = 1
     if a.resume:
@@ -133,11 +155,11 @@ def main():
         encoder.train()
         head.train()
         t0, sums = time.time(), {}
-        for x1, x2 in loader:
-            x = torch.cat([x1, x2]).to(device, non_blocking=True)
+        for batch in loader:  # one stack [B, views, 3, H, W] per view size
             with torch.autocast("cuda" if amp else "cpu", enabled=amp):
-                z1, z2 = head(encoder(x)).chunk(2)
-            loss, parts = loss_fn(z1.float(), z2.float())  # the loss itself always runs in float32
+                z = torch.cat([head(encoder(x.to(device, non_blocking=True).flatten(0, 1))).unflatten(0, x.shape[:2])
+                               for x in batch], 1)
+            loss, parts = loss_fn(z.float())  # [B, views, D]; the loss itself always runs in float32
             if not torch.isfinite(loss):
                 raise RuntimeError(f"loss is {loss.item()} at epoch {epoch}")
             opt.zero_grad(set_to_none=True)

@@ -49,12 +49,25 @@ To train several runs unattended on one machine, give them to `scripts/run_queue
 runs and continues interrupted ones from their checkpoint, so after a crash or a reboot the same command picks up
 where it stopped.
 
+LeJEPA with its authors' settings for a dataset of this size (four views, strong augmentation, a three-layer
+projector down to 16 dimensions, learning rate 2e-3 per 256 images, weight decay 0.05):
+
+```bash
+uv run train.py --name lj_v4 --method lejepa --views 4 --aug strong --lr 1e-3 --weight-decay 0.05 \
+    --proj-layers 3 --proj-hidden 2048 --proj-dim 16 --epochs 400
+uv run train.py --name lj_mc --method lejepa --views 2 --local-views 6 --aug strong --lr 1e-3 --weight-decay 0.05 \
+    --proj-layers 3 --proj-hidden 2048 --proj-dim 16 --epochs 400      # multi-crop: 2 full-size + 6 small views
+```
+
 Without `--full`, the ~750 labelled images are held out of training and used only for scoring, so scores are
 measured on unseen images and comparable across runs. Labels never enter the training objective.
 
 | Option | Default | Notes |
 |---|---|---|
-| `--method` | `simclr` | or `vicreg` |
+| `--method` | `simclr` | or `vicreg`, or `lejepa` (SIGReg plus a prediction loss, no negatives; see below) |
+| `--views`, `--local-views` | 2, 0 | LeJEPA only: full-size views per image, and extra 48-pixel views of small crops (multi-crop) |
+| `--lam` | 0.02 | LeJEPA only: weight of SIGReg against the prediction loss |
+| `--proj-layers`, `--proj-hidden`, `--proj-dim` | 2, 512, 256 | the projector MLP, used in training only |
 | `--aug` | `standard` | `preserving` is weaker (larger crops, less colour jitter, no grayscale); `strong` is the SimCLR paper's recipe (smaller crops, more jitter, blur) |
 | `--rot90` | off | vertical flips and 90-degree rotations |
 | `--width` | 32 | 2.80M parameters, 10.7 MiB. 40 gives 4.37M and 16.7 MiB; with `--fp16`, 60 gives 9.82M and 18.7 MiB |
@@ -63,6 +76,7 @@ measured on unseen images and comparable across runs. Labels never enter the tra
 | `--readout` | `last` | features written to `model.onnx`: `last`, `multi`, or stage+pool tokens such as `2a,3a,4a,4m` (a = average, m = max, s = std) |
 | `--tta` | `none` | `flip` or `d4`: average the features over test-time views; `flip+d4`: both averages, concatenated |
 | `--power` | 1 | 0.5 takes the square root of the pooled features |
+| `--exclude-domain` | none | leave `galaxy`, `natural` or `satellite` out of training (validation only, see below) |
 | `--fp16` | off | store the weights in float16: half the file, same float32 computation |
 
 ## Tracing what changed the score
@@ -90,6 +104,22 @@ contact sheet that `uv run python scripts/class_sheet.py` writes. Class 8 has no
 With it, `summarize.py` and `sweep_export.py` also report the accuracy per domain, which shows where a change
 helped. Commit the `experiments/*.csv` files with the code that produced them.
 
+## Scoring transfer to unseen classes
+
+The leaderboard uses classes the encoder never saw, and it scores about 10 points below the held-out score. The
+held-out images are new but their classes are not, so the held-out score cannot see that gap. Leaving a whole
+domain out of training can:
+
+```bash
+uv run python scripts/run_queue.py "x0_g --exclude-domain galaxy" "x0_n --exclude-domain natural" "x0_s --exclude-domain satellite"
+uv run python scripts/summarize.py      # adds an `unseen` column and one "unseen-domain score" line per set of three
+```
+
+Each run trains on two domains and is scored on all labelled images; `unseen` is its accuracy on the domain it
+never trained on, and the mean over the three runs is the unseen-domain score of that configuration. Which domain
+an unlabelled image belongs to comes from `experiments/image_domains.txt`, written by
+`scripts/predict_domains.py` (a probe on a trained encoder, 99.9% leave-one-out accuracy on the labelled images).
+
 ## Submitting
 
 ```bash
@@ -99,7 +129,8 @@ uv run python challenge/test_submission.py runs/final/model.onnx   # must pass b
 
 `--full` trains on all 7,500 images, so its score is on images the encoder has seen and is only a sanity check.
 To export another variant of existing runs without retraining (several runs make an ensemble):
-`uv run export.py runs/r0 --readout multi --tta flip --out submissions/r0_multi_flip.onnx`.
+`uv run export.py runs/r0 --readout multi --tta flip --out submissions/r0_multi_flip.onnx`. `--size 128` upscales
+the image before the encoder; on two checkpoints it gained 1.3 and lost 0.1 points, so treat it as unproven.
 
 The leaderboard counts the **latest** successfully evaluated upload, not the best one, and allows five uploads a
 day. Keep every uploaded file, and only upload a model whose held-out score beats the current one.

@@ -45,7 +45,7 @@ def describe(path):
     if not side.exists():
         raise SystemExit(f"nothing is recorded about {path}: expected {path}.json or {side}")
     info = json.loads(side.read_text())
-    export = ", ".join(f"{k} {info[k]}" for k in ("readout", "tta", "power", "fp16") if k in info)
+    export = ", ".join(f"{k} {info[k]}" for k in ("readout", "tta", "power", "size", "fp16") if k in info)
     return {"file": path.as_posix(), "run": ", ".join(info["runs"]) if "runs" in info else path.parent.name,
             "local_score": info.get("score", ""), "seen_images": info.get("scored_on_seen_images", info.get("full", "")),
             "note": export}

@@ -13,6 +13,10 @@ PRESETS = {
 }
 
 
+# Multi-crop: with local views, full-size views cover at least 30% of the image and local ones at most 30%.
+LOCAL_SIZE, GLOBAL_SCALE, LOCAL_SCALE = 48, (0.3, 1.0), (0.05, 0.3)
+
+
 class Rot90(torch.nn.Module):
     """Rotate by a random multiple of 90 degrees (exact, no interpolation)."""
 
@@ -20,15 +24,17 @@ class Rot90(torch.nn.Module):
         return torch.rot90(x, int(torch.randint(4, ())), (-2, -1))
 
 
-def make_transform(preset, rot90=False):
+def make_transform(preset, rot90=False, size=96, scale=None):
+    """The preset's augmentation. `size` and `scale` override the crop for multi-crop views."""
     c = PRESETS[preset]
-    ops = [T.RandomResizedCrop(96, scale=c["scale"], ratio=(3 / 4, 4 / 3)), T.RandomHorizontalFlip()]
+    ops = [T.RandomResizedCrop(size, scale=scale or c["scale"], ratio=(3 / 4, 4 / 3)), T.RandomHorizontalFlip()]
     if c["jitter_p"]:
         ops.append(T.RandomApply([T.ColorJitter(*c["jitter"])], p=c["jitter_p"]))
     if c["gray_p"]:
         ops.append(T.RandomGrayscale(c["gray_p"]))
     if c["blur_p"]:
-        ops.append(T.RandomApply([T.GaussianBlur(9, sigma=(0.1, 2.0))], p=c["blur_p"]))
+        kernel = size // 20 * 2 + 1  # about a tenth of the image, odd: 9 at 96 pixels
+        ops.append(T.RandomApply([T.GaussianBlur(kernel, sigma=(0.1, 2.0))], p=c["blur_p"]))
     ops += [T.ToImage(), T.ToDtype(torch.float32, scale=True)]
     if rot90:
         ops += [T.RandomVerticalFlip(), Rot90()]
@@ -36,14 +42,17 @@ def make_transform(preset, rot90=False):
     return T.Compose(ops)
 
 
-class TwoViews(Dataset):
-    """Two independent augmentations of each image. Labels never reach this class."""
+class Views(Dataset):
+    """Independent augmentations of each image: one stack [count, 3, H, W] per (transform, count) group.
 
-    def __init__(self, images, transform):
-        self.images, self.transform = images, transform
+    Labels never reach this class.
+    """
+
+    def __init__(self, images, groups):
+        self.images, self.groups = images, groups
 
     def __len__(self):
         return len(self.images)
 
     def __getitem__(self, i):
-        return self.transform(self.images[i]), self.transform(self.images[i])
+        return [torch.stack([transform(self.images[i]) for _ in range(count)]) for transform, count in self.groups]

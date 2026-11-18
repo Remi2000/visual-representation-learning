@@ -80,15 +80,19 @@ def pooled(maps, readout):
 class Submission(nn.Module):
     """What gets exported: pooled stage features, averaged over test-time views, then power-normalised.
 
-    power < 1 (0.5 is the usual choice) compresses the heavy right tail of pooled ReLU features, which a
-    linear probe on standardised features is sensitive to.
+    size > 96 upscales the image first. Training crops are zoomed in, so objects look larger in training than in
+    a full test image; upscaling at test time brings them back to the size the encoder learned on (Touvron et
+    al., 2019, "Fixing the train-test resolution discrepancy"). power < 1 (0.5 is the usual choice) compresses
+    the heavy right tail of pooled ReLU features.
     """
 
-    def __init__(self, encoder, readout="last", tta="none", power=1.0):
+    def __init__(self, encoder, readout="last", tta="none", power=1.0, size=96):
         super().__init__()
-        self.encoder, self.readout, self.tta, self.power = encoder, readout, tta, power
+        self.encoder, self.readout, self.tta, self.power, self.size = encoder, readout, tta, power, size
 
     def forward(self, x):
+        if self.size != 96:
+            x = F.interpolate(x, size=(self.size, self.size), mode="bilinear", align_corners=False)
         groups = TTA[self.tta]
         feats = {i: pooled(self.encoder.maps(view(x, i)), self.readout) for i in sorted({i for g in groups for i in g})}
         z = torch.cat([sum(feats[i] for i in g) / len(g) for g in groups], 1)
@@ -106,5 +110,8 @@ class Ensemble(nn.Module):
         return torch.cat([m(x) for m in self.members], 1)
 
 
-def projector(in_dim, hidden, out_dim):
-    return nn.Sequential(nn.Linear(in_dim, hidden), nn.BatchNorm1d(hidden), nn.ReLU(), nn.Linear(hidden, out_dim))
+def projector(in_dim, hidden, out_dim, layers=2):
+    """An MLP with `layers` linear layers; batch norm and ReLU after all but the last."""
+    dims = [in_dim] + [hidden] * (layers - 1)
+    body = [m for i, o in zip(dims, dims[1:]) for m in (nn.Linear(i, o), nn.BatchNorm1d(o), nn.ReLU())]
+    return nn.Sequential(*body, nn.Linear(dims[-1], out_dim))
