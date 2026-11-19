@@ -1,5 +1,17 @@
-run,mode,changes,epochs,score,delta,verdict,best_variant,best_score,galaxy,natural,satellite,s_per_epoch,MiB,host,commit
-r0,held-out,,200/200,0.7147,,,multi+tta,0.7253,0.4929,0.6654,0.8548,10.1,10.7,,
-r0_rot90,held-out,rot90=True,200/200,0.672,-0.0427,,multi+tta,0.6893,0.4931,0.5838,0.797,10.0,10.7,,
-smoke,held-out,epochs=2,2/2,0.4053,-0.3094,,last,0.4053,0.1751,0.342,0.5473,25.9,10.7,,
-first,full,,200/200,0.7147,,,multi,0.72,0.4813,0.669,0.8587,11.5,10.7,,
+run,mode,changes,epochs,score,delta,verdict,best_variant,best_score,galaxy,natural,satellite,unseen,s_per_epoch,MiB,host,commit
+r0,held-out,,200/200,0.7147,,,multi+tta,0.7253,0.4929,0.6654,0.8548,,10.1,10.7,,
+r0_rot90,held-out,rot90=True,200/200,0.672,-0.0302,worse,multi+tta,0.6893,0.4931,0.5838,0.797,,10.0,10.7,,
+smoke,held-out,epochs=2,2/2,0.4053,-0.2969,worse,last,0.4053,0.1751,0.342,0.5473,,25.9,10.7,,
+first,full,,200/200,0.7147,,,multi,0.72,0.4813,0.669,0.8587,,11.5,10.7,,
+r0_s43,held-out,seed=43,200/200,0.6987,,,multi,0.708,0.4915,0.6531,0.8207,,9.7,10.7,Irusu,7f5c236
+r0_s29,held-out,seed=29,200/200,0.6933,,,multi,0.7053,0.475,0.645,0.8337,,9.8,10.7,Irusu,7f5c236
+lj_std_s29,held-out,"batch_size=64, epochs=400, lr=0.0005, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, seed=29, views=4, weight_decay=0.05",400/400,0.752,0.0498,better,last+tta,0.7587,0.4861,0.7567,0.8853,,20.3,10.7,Irusu,93b65f2
+r0_e800,held-out,epochs=800,800/800,0.7347,0.0325,better,last+tta,0.748,0.5423,0.6934,0.8604,,9.9,10.7,Irusu,7f5c236
+r0_lr1e3,held-out,lr=0.001,200/200,0.7253,0.0231,better,last,0.7253,0.4978,0.7016,0.8407,,9.8,10.7,Irusu,7f5c236
+lj_mc,held-out,"batch_size=64, epochs=400, local_views=6, lr=0.0005, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, weight_decay=0.05",400/400,0.684,-0.0182,noise,multi+tta,0.6947,0.3971,0.659,0.8734,,18.1,10.7,Irusu,93b65f2
+x0_s,held-out,exclude_domain=satellite,200/200,0.6693,-0.0329,worse,multi+tta,0.68,0.4731,0.6307,0.7751,0.7751,6.5,10.7,Irusu,93b65f2
+x0_n,held-out,exclude_domain=natural,200/200,0.6413,-0.0609,worse,multi+tta,0.6653,0.4951,0.4828,0.8275,0.4828,6.4,10.7,Irusu,93b65f2
+x0_g,held-out,exclude_domain=galaxy,200/200,0.64,-0.0622,worse,multi+tta,0.6587,0.3396,0.6367,0.8333,0.3396,6.7,10.7,Irusu,93b65f2
+r0_pres,held-out,aug=preserving,200/200,0.528,-0.1742,worse,multi,0.5387,0.3864,0.4098,0.7022,,9.7,10.7,Irusu,7f5c236
+pack32_full,full,"epochs=800, lr=0.001",800/800,0.756,,,multi,0.768,0.5709,0.731,0.8435,,10.7,10.7,Irusu,93b65f2
+e800_full,full,epochs=800,800/800,0.748,,,last,0.748,0.5422,0.7171,0.8647,,10.9,10.7,Irusu,7f5c236

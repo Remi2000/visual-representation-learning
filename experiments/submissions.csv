@@ -1,3 +1,4 @@
 submission_id,submitted_at,lb_score,file,run,local_score,seen_images,note
 2a442e19ee4582953a6dbd2a973d02087d183e0e989985c6fb649cb5a05f8ed1,2026-11-16T22:51:50.542Z,0.6013,,first,0.7147,True,"SimCLR baseline (R0 settings), 200 epochs, --full, last-layer readout"
 612b5bd1dcb0846aeb7bd4485cf6ee046bc75ae6a540a75cb677fe8042ccbdb7,2026-11-17T15:32:11.755Z,0.6177,runs/e800_full/model.onnx,e800_full,0.748,True,"800 epochs instead of 200, export unchanged"
+2e4117e9cdf001ba47aed8d529037fb42431e0d6026940bb9c628825976ff8de,2026-11-18T23:23:18.420Z,0.6693,submissions/pack32_full_wide_flip.onnx,runs\pack32_full,0.7667,True,"pack32_full: SimCLR 800 epochs, lr 1e-3; wide readout + flip; readout 2a,3a,4a,4s, tta flip, power 1.0, size 96, fp16 False"
