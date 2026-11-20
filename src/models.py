@@ -46,7 +46,17 @@ class Encoder(nn.Module):
         return self.maps(x)[-1].mean((2, 3))
 
 
-# A readout is a comma-separated list of <stage><pool> tokens, e.g. "2a,3a,4a,4m".
+def make_encoder(args):
+    """The encoder a run's arguments describe (a dict, as stored in config.json and in checkpoints). Runs made
+    before --arch existed have no such key and are ResNets."""
+    if args.get("arch", "resnet") == "vit":
+        from src.vit import ViT
+        return ViT(args["vit_dim"], args["vit_depth"], args["vit_heads"], args["patch"], args["drop_path"])
+    return Encoder(args["width"], args["stem_stride"])
+
+
+# A readout is a comma-separated list of <stage><pool> tokens, e.g. "2a,3a,4a,4m". For a ViT the four "stages" are
+# the token grids after each quarter of its blocks.
 POOLS = {
     "a": lambda m: m.mean((2, 3)),  # average over positions
     "m": lambda m: m.amax((2, 3)),  # max

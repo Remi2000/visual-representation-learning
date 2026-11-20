@@ -14,14 +14,14 @@ from pathlib import Path
 
 import torch
 
-from src.models import TTA, Encoder, Ensemble, Submission
+from src.models import TTA, Ensemble, Submission, make_encoder
 from src.official import evaluate, training_data
 from src.submit import SIZE_CAP, sha256, write_onnx
 
 
 def load(run):
     state = torch.load(run / "checkpoint.pt", map_location="cpu")
-    encoder = Encoder(state["args"]["width"], state["args"]["stem_stride"])
+    encoder = make_encoder(state["args"])
     encoder.load_state_dict(state["encoder"])
     return encoder, state
 

@@ -4,6 +4,9 @@
     python train.py --name r3 --method vicreg --aug preserving   # the other corner of the 2x2
     python train.py --name lj --method lejepa --views 4 --aug strong --lr 1e-3 --weight-decay 0.05 \
                     --proj-layers 3 --proj-hidden 2048 --proj-dim 16      # LeJEPA as in its authors' example
+    python train.py --name vit --arch vit --method lejepa --views 4 --aug strong --batch-size 256 --lr 2e-3 \
+                    --weight-decay 0.05 --proj-layers 3 --proj-hidden 2048 --proj-dim 16 --epochs 800 --fp16
+                                                                 # the authors' encoder too: a ViT with 8-pixel patches
     python train.py --name final --full --readout multi --tta    # train on all images, for a submission
 
 Labels are never used for training. Without --full, the ~750 labelled images are removed from the training set
@@ -28,7 +31,7 @@ from torch.utils.data import DataLoader
 
 from src.augment import GLOBAL_SCALE, LOCAL_SCALE, LOCAL_SIZE, PRESETS, Views, make_transform
 from src.losses import lejepa, nt_xent, vicreg
-from src.models import READOUTS, TTA, Encoder, Submission, projector
+from src.models import READOUTS, TTA, Submission, make_encoder, projector
 from src.official import evaluate, training_data
 from src.submit import SIZE_CAP, per_class_accuracy, sha256, write_onnx
 
@@ -71,8 +74,15 @@ def parse_args():
     p.add_argument("--weight-decay", type=float, default=1e-4)
     p.add_argument("--warmup-epochs", type=int, default=10)
     p.add_argument("--temperature", type=float, default=0.2, help="SimCLR only")
-    p.add_argument("--width", type=int, default=32, help="stage widths are (w, 2w, 4w, 8w)")
-    p.add_argument("--stem-stride", type=int, default=1, choices=[1, 2])
+    p.add_argument("--arch", choices=["resnet", "vit"], default="resnet")
+    p.add_argument("--width", type=int, default=32, help="ResNet: stage widths are (w, 2w, 4w, 8w)")
+    p.add_argument("--stem-stride", type=int, default=1, choices=[1, 2], help="ResNet only")
+    p.add_argument("--vit-dim", type=int, default=192, help="ViT: token width (192 with 12 blocks is ViT-Tiny, "
+                                                            "5.4M parameters: it needs --fp16 to fit in 20 MiB)")
+    p.add_argument("--vit-depth", type=int, default=12, help="ViT: number of blocks")
+    p.add_argument("--vit-heads", type=int, default=3, help="ViT: attention heads")
+    p.add_argument("--patch", type=int, default=8, help="ViT: patch size in pixels")
+    p.add_argument("--drop-path", type=float, default=0.1, help="ViT: stochastic depth rate of the last block")
     p.add_argument("--proj-hidden", type=int, default=512)
     p.add_argument("--proj-dim", type=int, default=256)
     p.add_argument("--proj-layers", type=int, default=2, help="linear layers in the projector")
@@ -126,7 +136,7 @@ def main():
                         num_workers=a.workers, persistent_workers=a.workers > 0,
                         generator=torch.Generator().manual_seed(a.seed))
 
-    encoder = Encoder(a.width, a.stem_stride).to(device)
+    encoder = make_encoder(vars(a)).to(device)
     head = projector(encoder.dim, a.proj_hidden, a.proj_dim, a.proj_layers).to(device)
     params = list(encoder.parameters()) + list(head.parameters())
     opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=a.weight_decay)
