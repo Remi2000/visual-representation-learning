@@ -227,3 +227,12 @@ submissions/
 *.pt
 *.parquet
 class_sheet.png
+# Image Challenge local artifacts
+data/
+figures/
+runs/
+checkpoints/
+*.parquet
+*.pt
+*.pth
+*.onnx

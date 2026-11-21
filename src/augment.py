@@ -10,6 +10,27 @@ PRESETS = {
     "preserving": dict(scale=(0.55, 1.0), jitter=(0.15, 0.15, 0.15, 0.0), jitter_p=0.5, gray_p=0.0, blur_p=0.0),
     "standard": dict(scale=(0.20, 1.0), jitter=(0.4, 0.4, 0.4, 0.1), jitter_p=0.8, gray_p=0.2, blur_p=0.0),
     "strong": dict(scale=(0.08, 1.0), jitter=(0.8, 0.8, 0.8, 0.2), jitter_p=0.8, gray_p=0.2, blur_p=0.5),
+        "crop35": dict(
+        scale=(0.35, 1.0),
+        jitter=(0.4, 0.4, 0.4, 0.1),
+        jitter_p=0.8,
+        gray_p=0.2,
+        blur_p=0.0,
+    ),
+    "jitter25": dict(
+        scale=(0.20, 1.0),
+        jitter=(0.25, 0.25, 0.25, 0.1),
+        jitter_p=0.8,
+        gray_p=0.2,
+        blur_p=0.0,
+    ),
+    "gray0": dict(
+        scale=(0.20, 1.0),
+        jitter=(0.4, 0.4, 0.4, 0.1),
+        jitter_p=0.8,
+        gray_p=0.0,
+        blur_p=0.0,
+    ),
 }
 
 
@@ -21,7 +42,15 @@ class Rot90(torch.nn.Module):
 
 
 def make_transform(preset, rot90=False):
+    """Build an augmentation pipeline from a named preset."""
+    if preset not in PRESETS:
+        raise ValueError(
+            f"Unknown augmentation preset: {preset}. "
+            f"Available presets: {list(PRESETS)}"
+        )
+
     c = PRESETS[preset]
+
     ops = [T.RandomResizedCrop(96, scale=c["scale"], ratio=(3 / 4, 4 / 3)), T.RandomHorizontalFlip()]
     if c["jitter_p"]:
         ops.append(T.RandomApply([T.ColorJitter(*c["jitter"])], p=c["jitter_p"]))
@@ -47,3 +76,8 @@ class TwoViews(Dataset):
 
     def __getitem__(self, i):
         return self.transform(self.images[i]), self.transform(self.images[i])
+
+
+def get_augmentation(mode="standard"):
+    """Backward-compatible interface for Coding 1."""
+    return make_transform(mode)
