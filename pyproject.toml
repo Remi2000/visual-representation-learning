@@ -1,0 +1,25 @@
+[project]
+name = "visual-representation-learning"
+version = "0.1.0"
+description = "Self-supervised image encoders for the CSCI 2952X Image Challenge"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "datasets>=3",
+  "numpy",
+  "pillow",
+  "onnx",
+  "onnxruntime",
+  "torch",
+  "torchvision",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

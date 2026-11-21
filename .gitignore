@@ -219,16 +219,20 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Image Challenge datasets and generated outputs
+# Project outputs and data
+runs/
+logs/
+submissions/
+*.onnx
+*.pt
+*.parquet
+class_sheet.png
+# Image Challenge local artifacts
 data/
 figures/
 runs/
 checkpoints/
-
-# Trained model files
+*.parquet
 *.pt
 *.pth
 *.onnx
-
-# Local experiment artifacts
-*.parquet

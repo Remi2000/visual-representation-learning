@@ -1,0 +1,5 @@
+run,mode,changes,epochs,score,delta,verdict,best_variant,best_score,galaxy,natural,satellite,s_per_epoch,MiB,host,commit
+r0,held-out,,200/200,0.7147,,,multi+tta,0.7253,0.4929,0.6654,0.8548,10.1,10.7,,
+r0_rot90,held-out,rot90=True,200/200,0.672,-0.0427,,multi+tta,0.6893,0.4931,0.5838,0.797,10.0,10.7,,
+smoke,held-out,epochs=2,2/2,0.4053,-0.3094,,last,0.4053,0.1751,0.342,0.5473,25.9,10.7,,
+first,full,,200/200,0.7147,,,multi,0.72,0.4813,0.669,0.8587,11.5,10.7,,

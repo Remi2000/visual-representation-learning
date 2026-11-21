@@ -1,0 +1,110 @@
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+class Block(nn.Module):
+    def __init__(self, cin, cout, stride):
+        super().__init__()
+        self.conv1 = nn.Conv2d(cin, cout, 3, stride, 1, bias=False)
+        self.bn1 = nn.BatchNorm2d(cout)
+        self.conv2 = nn.Conv2d(cout, cout, 3, 1, 1, bias=False)
+        self.bn2 = nn.BatchNorm2d(cout)
+        self.shortcut = None
+        if stride != 1 or cin != cout:
+            self.shortcut = nn.Sequential(nn.Conv2d(cin, cout, 1, stride, bias=False), nn.BatchNorm2d(cout))
+
+    def forward(self, x):
+        y = F.relu(self.bn1(self.conv1(x)))
+        y = self.bn2(self.conv2(y))
+        return F.relu(y + (x if self.shortcut is None else self.shortcut(x)))
+
+
+class Encoder(nn.Module):
+    """ResNet-18 layout for 96x96 inputs: 3x3 stem, no max-pool, stage widths (w, 2w, 4w, 8w)."""
+
+    def __init__(self, width=32, stem_stride=1):
+        super().__init__()
+        self.stem = nn.Sequential(nn.Conv2d(3, width, 3, stem_stride, 1, bias=False), nn.BatchNorm2d(width), nn.ReLU())
+        stages, cin = [], width
+        for cout, stride in ((width, 1), (2 * width, 2), (4 * width, 2), (8 * width, 2)):
+            stages.append(nn.Sequential(Block(cin, cout, stride), Block(cout, cout, 1)))
+            cin = cout
+        self.stages = nn.ModuleList(stages)
+        self.dim = cin
+
+    def maps(self, x):
+        """The feature map after each of the four stages."""
+        x, out = self.stem(x), []
+        for stage in self.stages:
+            x = stage(x)
+            out.append(x)
+        return out
+
+    def forward(self, x):
+        """Stage-4 average pool, 8w features: what the SSL loss trains on."""
+        return self.maps(x)[-1].mean((2, 3))
+
+
+# A readout is a comma-separated list of <stage><pool> tokens, e.g. "2a,3a,4a,4m".
+POOLS = {
+    "a": lambda m: m.mean((2, 3)),  # average over positions
+    "m": lambda m: m.amax((2, 3)),  # max
+    "s": lambda m: m.flatten(2).std(2),  # standard deviation
+}
+READOUTS = {"last": "4a", "multi": "2a,3a,4a"}
+
+# Test-time views: the 8 symmetries of the square. 0 is the image itself, 4 its horizontal flip.
+# Test-time views, as groups: features are averaged within a group and the groups are concatenated. "flip+d4"
+# hands the probe both the upright features and the rotation-averaged ones (twice the dimensions).
+TTA = {"none": [[0]], "flip": [[0, 4]], "d4": [list(range(8))], "flip+d4": [[0, 4], list(range(8))]}
+
+
+def view(x, i):
+    if i >= 4:
+        x = x.flip(3)
+    k = i % 4
+    if k == 1:
+        return x.transpose(2, 3).flip(2)
+    if k == 2:
+        return x.flip((2, 3))
+    if k == 3:
+        return x.transpose(2, 3).flip(3)
+    return x
+
+
+def pooled(maps, readout):
+    return torch.cat([POOLS[t[1]](maps[int(t[0]) - 1]) for t in READOUTS.get(readout, readout).split(",")], 1)
+
+
+class Submission(nn.Module):
+    """What gets exported: pooled stage features, averaged over test-time views, then power-normalised.
+
+    power < 1 (0.5 is the usual choice) compresses the heavy right tail of pooled ReLU features, which a
+    linear probe on standardised features is sensitive to.
+    """
+
+    def __init__(self, encoder, readout="last", tta="none", power=1.0):
+        super().__init__()
+        self.encoder, self.readout, self.tta, self.power = encoder, readout, tta, power
+
+    def forward(self, x):
+        groups = TTA[self.tta]
+        feats = {i: pooled(self.encoder.maps(view(x, i)), self.readout) for i in sorted({i for g in groups for i in g})}
+        z = torch.cat([sum(feats[i] for i in g) / len(g) for g in groups], 1)
+        return z if self.power == 1 else z.clamp_min(0).pow(self.power)
+
+
+class Ensemble(nn.Module):
+    """Several submissions side by side: their features are concatenated."""
+
+    def __init__(self, members):
+        super().__init__()
+        self.members = nn.ModuleList(members)
+
+    def forward(self, x):
+        return torch.cat([m(x) for m in self.members], 1)
+
+
+def projector(in_dim, hidden, out_dim):
+    return nn.Sequential(nn.Linear(in_dim, hidden), nn.BatchNorm1d(hidden), nn.ReLU(), nn.Linear(hidden, out_dim))
