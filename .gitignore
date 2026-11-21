@@ -218,3 +218,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Image Challenge datasets and generated outputs
+data/
+figures/
+runs/
+checkpoints/
+
+# Trained model files
+*.pt
+*.pth
+*.onnx
+
+# Local experiment artifacts
+*.parquet
