@@ -4,62 +4,58 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import torch
 
-from src.augment import (
-    get_augmentation,
-    IMAGENET_MEAN,
-    IMAGENET_STD,
-)
-from training_data import load_training_data
+from src.augment import make_transform
+from src.official import MEAN, STD, training_data
 
 
 def denormalize(image):
     """Convert a normalized tensor back to a displayable image."""
-    mean = torch.tensor(IMAGENET_MEAN).view(3, 1, 1)
-    std = torch.tensor(IMAGENET_STD).view(3, 1, 1)
+    mean = torch.tensor(MEAN).view(3, 1, 1)
+    std = torch.tensor(STD).view(3, 1, 1)
 
     image = image * std + mean
     return image.permute(1, 2, 0).clamp(0, 1).numpy()
 
 
 def main():
-    dataset = load_training_data()
+    """Visualize the baseline and candidate augmentations."""
+    dataset = training_data.load_training_data()
 
-    standard = get_augmentation("standard")
-    preserving = get_augmentation("preserving")
+    modes = [
+        "standard",
+        "preserving",
+        "crop35",
+        "jitter25",
+        "gray0",
+    ]
 
-    # Use fixed examples for reproducible visualization.
+    transforms_by_mode = {
+        mode: make_transform(mode)
+        for mode in modes
+    }
+
     indices = [0, 100, 500, 1000, 2000, 4000]
 
     fig, axes = plt.subplots(
-        len(indices), 5, figsize=(12, 15)
+        len(indices),
+        len(modes) + 1,
+        figsize=(15, 14),
     )
-
-    titles = [
-        "Original",
-        "Standard 1",
-        "Standard 2",
-        "Preserving 1",
-        "Preserving 2",
-    ]
 
     for row, index in enumerate(indices):
         image = dataset[index]["image"].convert("RGB")
 
-        images = [
-            image,
-            denormalize(standard(image)),
-            denormalize(standard(image)),
-            denormalize(preserving(image)),
-            denormalize(preserving(image)),
-        ]
+        axes[row, 0].imshow(image)
+        axes[row, 0].set_title("Original" if row == 0 else "")
+        axes[row, 0].axis("off")
 
-        for col, img in enumerate(images):
-            ax = axes[row, col]
-            ax.imshow(img)
-            ax.axis("off")
+        for col, mode in enumerate(modes, start=1):
+            augmented = transforms_by_mode[mode](image)
+            axes[row, col].imshow(denormalize(augmented))
+            axes[row, col].axis("off")
 
             if row == 0:
-                ax.set_title(titles[col])
+                axes[row, col].set_title(mode)
 
     output_dir = Path("figures")
     output_dir.mkdir(exist_ok=True)

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from training_data import load_training_data
+from src.official import training_data
 
 import hashlib
 
@@ -12,7 +12,7 @@ def main():
     """Inspect training data and create reproducible class splits."""
 
     # Load the official training dataset.
-    dataset = load_training_data()
+    dataset = training_data.load_training_data()
 
     total_images = len(dataset)
     labels = np.asarray(dataset["label"])
@@ -116,7 +116,7 @@ def main():
 
 
     # Record the exact official training data file.
-    data_path = Path("data/train.parquet")
+    data_path = Path(training_data.DEFAULT_PATH)
     if not data_path.is_file():
         raise FileNotFoundError(
             f"Training data file not found: {data_path}"
