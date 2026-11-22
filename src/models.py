@@ -46,6 +46,15 @@ class Encoder(nn.Module):
         return self.maps(x)[-1].mean((2, 3))
 
 
+def make_encoder(args):
+    """The encoder a run's arguments describe (a dict, as stored in config.json and in checkpoints). Runs made
+    before --arch existed have no such key and are ResNets."""
+    if args.get("arch", "resnet") == "vit":
+        from src.vit import ViT
+        return ViT(args["vit_dim"], args["vit_depth"], args["vit_heads"], args["patch"], args["drop_path"])
+    return Encoder(args["width"], args["stem_stride"])
+
+
 # A readout is a comma-separated list of <stage><pool> tokens, e.g. "2a,3a,4a,4m".
 POOLS = {
     "a": lambda m: m.mean((2, 3)),  # average over positions
@@ -106,5 +115,8 @@ class Ensemble(nn.Module):
         return torch.cat([m(x) for m in self.members], 1)
 
 
-def projector(in_dim, hidden, out_dim):
-    return nn.Sequential(nn.Linear(in_dim, hidden), nn.BatchNorm1d(hidden), nn.ReLU(), nn.Linear(hidden, out_dim))
+def projector(in_dim, hidden, out_dim, layers=2):
+    """An MLP with `layers` linear layers; batch norm and ReLU after all but the last."""
+    dims = [in_dim] + [hidden] * (layers - 1)
+    body = [m for i, o in zip(dims, dims[1:]) for m in (nn.Linear(i, o), nn.BatchNorm1d(o), nn.ReLU())]
+    return nn.Sequential(*body, nn.Linear(dims[-1], out_dim))

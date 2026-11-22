@@ -65,17 +65,21 @@ def make_transform(preset, rot90=False):
     return T.Compose(ops)
 
 
-class TwoViews(Dataset):
-    """Two independent augmentations of each image. Labels never reach this class."""
+class MultiViews(Dataset):
+    """Independent full-size augmentations of each image, without labels."""
 
-    def __init__(self, images, transform):
-        self.images, self.transform = images, transform
+    def __init__(self, images, transform, views=2):
+        self.images, self.transform, self.views = images, transform, views
 
     def __len__(self):
         return len(self.images)
 
     def __getitem__(self, i):
-        return self.transform(self.images[i]), self.transform(self.images[i])
+        return tuple(self.transform(self.images[i]) for _ in range(self.views))
+
+
+class TwoViews(MultiViews):
+    """Two-view interface for existing SimCLR/VICReg callers."""
 
 
 def get_augmentation(mode="standard"):
