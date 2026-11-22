@@ -68,6 +68,8 @@ def parse_args():
     p.add_argument("--lam", type=float, default=0.02, help="LeJEPA only: weight of SIGReg against the prediction loss")
     p.add_argument("--aug", choices=list(PRESETS), default="standard")
     p.add_argument("--rot90", action="store_true", help="add vertical flips and 90-degree rotations")
+    p.add_argument("--degrade", type=float, default=0.0,
+                   help="chance that a view is degraded by noise, blur or a lower resolution (0.3 is a good value)")
     p.add_argument("--epochs", type=int, default=200)
     p.add_argument("--batch-size", type=int, default=128)
     p.add_argument("--lr", type=float, default=3e-4)
@@ -129,9 +131,10 @@ def main():
         assert len(domain) == len(ds), "experiments/image_domains.txt does not match the training data"
         train_idx = train_idx[[domain[i] != a.exclude_domain[0] for i in train_idx]]
     images = [im.convert("RGB") for im in ds.select(train_idx)["image"]]
-    groups = [(make_transform(a.aug, a.rot90, scale=GLOBAL_SCALE if a.local_views else None), a.views)]
+    full_scale = GLOBAL_SCALE if a.local_views else None
+    groups = [(make_transform(a.aug, a.rot90, scale=full_scale, degrade=a.degrade), a.views)]
     if a.local_views:
-        groups.append((make_transform(a.aug, a.rot90, LOCAL_SIZE, LOCAL_SCALE), a.local_views))
+        groups.append((make_transform(a.aug, a.rot90, LOCAL_SIZE, LOCAL_SCALE, a.degrade), a.local_views))
     loader = DataLoader(Views(images, groups), a.batch_size, shuffle=True, drop_last=True,
                         num_workers=a.workers, persistent_workers=a.workers > 0,
                         generator=torch.Generator().manual_seed(a.seed))

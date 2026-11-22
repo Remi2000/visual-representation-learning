@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 NOT_A_CHANGE = {"name", "resume", "data", "workers", "eval_every", "full", "commit", "host", "torch", "gpu"}
 DEFAULTS = {"power": 1.0, "fp16": False, "tta": "none", "views": 2, "local_views": 0, "lam": 0.02, "proj_layers": 2,
-            "arch": "resnet", "vit_dim": 192, "vit_depth": 12, "vit_heads": 3, "patch": 8, "drop_path": 0.1}
+            "degrade": 0.0, "arch": "resnet", "vit_dim": 192, "vit_depth": 12, "vit_heads": 3, "patch": 8, "drop_path": 0.1}
 CSV = Path("experiments/runs.csv")
 DOMAINS = Path("experiments/domains.json")
 
