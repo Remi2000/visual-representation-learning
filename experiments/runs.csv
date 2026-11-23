@@ -1,0 +1,61 @@
+run,mode,changes,epochs,score,delta,verdict,best_variant,best_score,galaxy,natural,satellite,unseen,s_per_epoch,MiB,host,commit
+r0,held-out,,200/200,0.7147,,,multi+tta,0.7253,0.4929,0.6654,0.8548,,10.1,10.7,,
+r0_rot90,held-out,rot90=True,200/200,0.672,-0.0302,worse,multi+tta,0.6893,0.4931,0.5838,0.797,,10.0,10.7,,
+smoke,held-out,epochs=2,2/2,0.4027,-0.3013,,last+tta,0.4067,,,,,7.3,10.7,,
+first,full,,200/200,0.7147,,,multi,0.72,0.4813,0.669,0.8587,,11.5,10.7,,
+r0_s43,held-out,seed=43,200/200,0.6987,,,multi,0.708,0.4915,0.6531,0.8207,,9.7,10.7,Irusu,7f5c236
+r0_s29,held-out,seed=29,200/200,0.6933,,,multi,0.7053,0.475,0.645,0.8337,,9.8,10.7,Irusu,7f5c236
+lj_std_s29,held-out,"batch_size=64, epochs=400, lr=0.0005, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, seed=29, views=4, weight_decay=0.05",400/400,0.752,0.0498,better,last+tta,0.7587,0.4861,0.7567,0.8853,,20.3,10.7,Irusu,93b65f2
+r0_e800,held-out,epochs=800,800/800,0.7347,0.0325,better,last+tta,0.748,0.5423,0.6934,0.8604,,9.9,10.7,Irusu,7f5c236
+r0_lr1e3,held-out,lr=0.001,200/200,0.7253,0.0231,better,last,0.7253,0.4978,0.7016,0.8407,,9.8,10.7,Irusu,7f5c236
+lj_mc,held-out,"batch_size=64, epochs=400, local_views=6, lr=0.0005, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, weight_decay=0.05",400/400,0.684,-0.0182,noise,multi+tta,0.6947,0.3971,0.659,0.8734,,18.1,10.7,Irusu,93b65f2
+x0_s,held-out,exclude_domain=satellite,200/200,0.6693,-0.0329,worse,multi+tta,0.68,0.4731,0.6307,0.7751,0.7751,6.5,10.7,Irusu,93b65f2
+x0_n,held-out,exclude_domain=natural,200/200,0.6413,-0.0609,worse,multi+tta,0.6653,0.4951,0.4828,0.8275,0.4828,6.4,10.7,Irusu,93b65f2
+x0_g,held-out,exclude_domain=galaxy,200/200,0.64,-0.0622,worse,multi+tta,0.6587,0.3396,0.6367,0.8333,0.3396,6.7,10.7,Irusu,93b65f2
+r0_pres,held-out,aug=preserving,200/200,0.528,-0.1742,worse,multi,0.5387,0.3864,0.4098,0.7022,,9.7,10.7,Irusu,7f5c236
+pack32_full,full,"epochs=800, lr=0.001",800/800,0.756,,,multi,0.768,0.5709,0.731,0.8435,,10.7,10.7,Irusu,93b65f2
+e800_full,full,epochs=800,800/800,0.748,,,last,0.748,0.5422,0.7171,0.8647,,10.9,10.7,Irusu,7f5c236
+r0_oscar,held-out,,200/200,0.704,,,multi+tta,0.7147,0.4909,0.6561,0.8273,,6.3,10.7,gpu3106.oscar.ccv.brown.edu,d7e658e
+lj_e800,held-out,"batch_size=64, epochs=800, lr=0.0005, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, views=4, weight_decay=0.05",800/800,0.7627,0.0587,,multi+tta,0.7707,0.5428,0.7399,0.8835,,14.7,10.7,gpu1505.oscar.ccv.brown.edu,93b65f2
+lj_std,held-out,"batch_size=64, epochs=400, lr=0.0005, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, views=4, weight_decay=0.05",400/400,0.76,0.056,,last,0.76,0.5146,0.7628,0.8736,,14.7,10.7,gpu2610.oscar.ccv.brown.edu,93b65f2
+r0_e800_lr1e3,held-out,"epochs=800, lr=0.001",800/800,0.7493,0.0453,,multi,0.7627,0.5616,0.7118,0.8687,,6.6,10.7,gpu3101.oscar.ccv.brown.edu,d7e658e
+lj_w48,held-out,"batch_size=64, epochs=400, fp16=True, lr=0.0005, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, views=4, weight_decay=0.05, width=48",400/400,0.748,0.044,,multi+tta,0.7493,0.4905,0.7623,0.863,,23.2,12.0,gpu2607.oscar.ccv.brown.edu,93b65f2
+sim_e400_lr1e3,held-out,"epochs=400, lr=0.001",400/400,0.744,0.04,,last,0.744,0.5302,0.7262,0.8513,,6.6,10.7,gpu2111.oscar.ccv.brown.edu,93b65f2
+lj_strong,held-out,"aug=strong, batch_size=64, epochs=400, lr=0.0005, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, views=4, weight_decay=0.05",400/400,0.7307,0.0267,,multi,0.732,0.4676,0.7145,0.8673,,21.2,10.7,gpu1414.oscar.ccv.brown.edu,93b65f2
+r0_w48,held-out,"fp16=True, width=48",200/200,0.7293,0.0253,,last,0.7293,0.5157,0.7096,0.8389,,8.8,12.0,gpu3106.oscar.ccv.brown.edu,d7e658e
+r0_w56,held-out,"fp16=True, width=56",200/200,0.724,0.02,,multi,0.7307,0.5207,0.6793,0.8416,,9.9,16.3,gpu2709.oscar.ccv.brown.edu,d7e658e
+r0_bs512,held-out,"batch_size=512, lr=0.001",200/200,0.716,0.012,,multi,0.7213,0.501,0.6744,0.8362,,6.7,10.7,gpu3101.oscar.ccv.brown.edu,d7e658e
+lj_full,full,"batch_size=64, epochs=400, lr=0.0005, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, views=4, weight_decay=0.05",400/400,0.768,,,last,0.768,0.4993,0.8025,0.8803,,18.8,10.7,gpu1506.oscar.ccv.brown.edu,93b65f2
+lj_w48_full,full,"batch_size=64, epochs=400, fp16=True, lr=0.0005, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, views=4, weight_decay=0.05, width=48",400/400,0.7627,,,last+tta,0.7733,0.4885,0.7816,0.885,,25.7,12.0,gpu2609.oscar.ccv.brown.edu,93b65f2
+x1_s,held-out,"epochs=800, exclude_domain=satellite, lr=0.001, readout=2a,3a,4a,4s, tta=flip",800/800,0.7347,0.0307,,multi,0.732,0.5865,0.6902,0.801,0.801,5.1,10.7,gpu2508.oscar.ccv.brown.edu,2368d3a
+xl_s,held-out,"batch_size=64, epochs=400, exclude_domain=satellite, lr=0.0005, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, readout=2a,3a,4a,4s, tta=flip, views=4, weight_decay=0.05",400/400,0.7227,0.0187,,multi,0.7307,0.5123,0.7118,0.8123,0.8123,8.6,10.7,gpu2111.oscar.ccv.brown.edu,2368d3a
+xl_g,held-out,"batch_size=64, epochs=400, exclude_domain=galaxy, lr=0.0005, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, readout=2a,3a,4a,4s, tta=flip, views=4, weight_decay=0.05",400/400,0.72,0.016,,last+tta,0.704,0.3922,0.7623,0.8786,0.3922,9.2,10.7,gpu2108.oscar.ccv.brown.edu,2368d3a
+x1_n,held-out,"epochs=800, exclude_domain=natural, lr=0.001, readout=2a,3a,4a,4s, tta=flip",800/800,0.7147,0.0107,,multi,0.708,0.5971,0.5727,0.8628,0.5727,4.8,10.7,gpu2108.oscar.ccv.brown.edu,2368d3a
+x0s29_s,held-out,"exclude_domain=satellite, readout=2a,3a,4a,4s, seed=29, tta=flip",200/200,0.7107,0.0067,,last+tta,0.6973,0.5589,0.6583,0.7792,0.7792,5.1,10.7,gpu1505.oscar.ccv.brown.edu,2368d3a
+xt05_s,held-out,"exclude_domain=satellite, readout=2a,3a,4a,4s, temperature=0.5, tta=flip",200/200,0.7093,0.0053,,multi+tta,0.7013,0.5135,0.6874,0.8036,0.8036,5.0,10.7,gpu1505.oscar.ccv.brown.edu,2368d3a
+xv_s,held-out,"exclude_domain=satellite, method=vicreg, readout=2a,3a,4a,4s, tta=flip",200/200,0.7027,-0.0013,,multi+tta,0.7067,0.5207,0.6701,0.7959,0.7959,5.1,10.7,gpu1505.oscar.ccv.brown.edu,2368d3a
+xl_n,held-out,"batch_size=64, epochs=400, exclude_domain=natural, lr=0.0005, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, readout=2a,3a,4a,4s, tta=flip, views=4, weight_decay=0.05",400/400,0.6853,-0.0187,,multi+tta,0.6733,0.5279,0.5471,0.8613,0.5471,9.7,10.7,gpu1505.oscar.ccv.brown.edu,2368d3a
+x0s29_n,held-out,"exclude_domain=natural, readout=2a,3a,4a,4s, seed=29, tta=flip",200/200,0.684,-0.02,,multi+tta,0.6907,0.5383,0.5506,0.8375,0.5506,5.1,10.7,gpu1505.oscar.ccv.brown.edu,2368d3a
+xt05_g,held-out,"exclude_domain=galaxy, readout=2a,3a,4a,4s, temperature=0.5, tta=flip",200/200,0.684,-0.02,,last,0.6573,0.3702,0.7037,0.8587,0.3702,5.1,10.7,gpu1505.oscar.ccv.brown.edu,2368d3a
+xt01_s,held-out,"exclude_domain=satellite, readout=2a,3a,4a,4s, temperature=0.1, tta=flip",200/200,0.672,-0.032,,multi+tta,0.676,0.4962,0.6373,0.7433,0.7433,5.9,10.7,gpu2250.oscar.ccv.brown.edu,2368d3a
+x1_g,held-out,"epochs=800, exclude_domain=galaxy, lr=0.001, readout=2a,3a,4a,4s, tta=flip",800/800,0.6693,-0.0347,,last,0.6573,0.3414,0.7123,0.8495,0.3414,5.0,10.7,gpu1504.oscar.ccv.brown.edu,2368d3a
+xv_g,held-out,"exclude_domain=galaxy, method=vicreg, readout=2a,3a,4a,4s, tta=flip",200/200,0.6693,-0.0347,,multi+tta,0.6707,0.3259,0.6917,0.862,0.3259,5.6,10.7,gpu1414.oscar.ccv.brown.edu,2368d3a
+x0s29_g,held-out,"exclude_domain=galaxy, readout=2a,3a,4a,4s, seed=29, tta=flip",200/200,0.6613,-0.0427,,multi,0.6507,0.3354,0.6777,0.8524,0.3354,5.0,10.7,gpu1505.oscar.ccv.brown.edu,2368d3a
+xt01_g,held-out,"exclude_domain=galaxy, readout=2a,3a,4a,4s, temperature=0.1, tta=flip",200/200,0.656,-0.048,,multi+tta,0.6387,0.3595,0.6579,0.8271,0.3595,4.5,10.7,gpu2102.oscar.ccv.brown.edu,2368d3a
+xt01_n,held-out,"exclude_domain=natural, readout=2a,3a,4a,4s, temperature=0.1, tta=flip",200/200,0.652,-0.052,,multi+tta,0.648,0.4949,0.5379,0.8012,0.5379,5.9,10.7,gpu2503.oscar.ccv.brown.edu,2368d3a
+xt05_n,held-out,"exclude_domain=natural, readout=2a,3a,4a,4s, temperature=0.5, tta=flip",200/200,0.652,-0.052,,multi+tta,0.652,0.4997,0.5152,0.8329,0.5152,5.1,10.7,gpu1505.oscar.ccv.brown.edu,2368d3a
+xv_n,held-out,"exclude_domain=natural, method=vicreg, readout=2a,3a,4a,4s, tta=flip",200/200,0.648,-0.056,,multi+tta,0.664,0.5047,0.4923,0.8389,0.4923,5.8,10.7,gpu2250.oscar.ccv.brown.edu,2368d3a
+mac_smoke,held-out,epochs=2,2/2,0.4013,-0.3027,,multi,0.4093,0.1797,0.3259,0.5475,,10.8,10.7,gpu2503.oscar.ccv.brown.edu,2368d3a
+r2_vicreg,held-out,method=vicreg,200/200,0.708,0.0058,noise,multi+tta,0.7213,0.4804,0.6614,0.8503,,10.0,10.7,Irusu,2368d3a
+r0_strong,held-out,aug=strong,200/200,0.6813,-0.0209,noise,multi+tta,0.7027,0.505,0.6206,0.7782,,9.9,10.7,Irusu,2368d3a
+r2_vicreg_strong,held-out,"aug=strong, method=vicreg",200/200,0.6773,-0.0249,worse,multi+tta,0.6987,0.4592,0.6397,0.775,,10.1,10.7,Irusu,2368d3a
+r3_vicreg_pres,held-out,"aug=preserving, method=vicreg",200/200,0.468,-0.2342,worse,multi,0.476,0.282,0.3606,0.6691,,9.8,10.7,Irusu,2368d3a
+lj_pd128,held-out,"batch_size=64, epochs=400, lr=0.0005, method=lejepa, proj_dim=128, proj_hidden=2048, proj_layers=3, views=4, weight_decay=0.05",400/400,0.7453,0.0413,,last+tta,0.7547,0.4955,0.7456,0.8634,,16.0,10.7,gpu1414.oscar.ccv.brown.edu,fb05b9f
+sim_deg,held-out,"degrade=0.3, epochs=800, lr=0.001",800/800,0.744,0.04,,multi,0.7547,0.5699,0.6879,0.8491,,7.4,10.7,gpu2255.oscar.ccv.brown.edu,e5c9660
+lj_deg,held-out,"batch_size=64, degrade=0.3, epochs=400, lr=0.0005, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, views=4, weight_decay=0.05",400/400,0.7427,0.0387,,multi+tta,0.7453,0.5277,0.7178,0.8438,,14.7,10.7,gpu2255.oscar.ccv.brown.edu,e5c9660
+lj_bs256,held-out,"batch_size=256, epochs=400, lr=0.002, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, views=4, weight_decay=0.05",400/400,0.74,0.036,,last+tta,0.748,0.5106,0.7161,0.8728,,17.1,10.7,gpu1414.oscar.ccv.brown.edu,fb05b9f
+lj_author,held-out,"aug=strong, batch_size=256, epochs=800, lr=0.002, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, views=4, weight_decay=0.05",800/800,0.7373,0.0333,,multi+tta,0.748,0.5222,0.6905,0.8631,,21.2,10.7,gpu1414.oscar.ccv.brown.edu,fb05b9f
+vit_lj_std,held-out,"arch=vit, batch_size=256, epochs=800, fp16=True, lr=0.002, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, views=4, weight_decay=0.05",800/800,0.7333,0.0293,,multi,0.7493,0.5271,0.6738,0.8657,,14.3,10.5,gpu1414.oscar.ccv.brown.edu,ca07d60
+vit_lj_strong,held-out,"arch=vit, aug=strong, batch_size=256, epochs=800, fp16=True, lr=0.002, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, views=4, weight_decay=0.05",800/800,0.7187,0.0147,,multi,0.732,0.4761,0.687,0.8488,,14.0,10.5,gpu2507.oscar.ccv.brown.edu,ca07d60
+sim_deg_full,full,"degrade=0.3, epochs=800, lr=0.001",800/800,0.7773,,,last,0.7773,0.5961,0.7332,0.8733,,8.1,10.7,gpu2610.oscar.ccv.brown.edu,e5c9660
+lj_deg_full,full,"batch_size=64, degrade=0.3, epochs=400, lr=0.0005, method=lejepa, proj_dim=16, proj_hidden=2048, proj_layers=3, views=4, weight_decay=0.05",400/400,0.7653,,,last+tta,0.772,0.534,0.7677,0.8611,,16.3,10.7,gpu2610.oscar.ccv.brown.edu,e5c9660
