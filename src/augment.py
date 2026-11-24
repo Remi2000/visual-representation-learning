@@ -1,3 +1,4 @@
+import io
 import numpy as np
 import torch
 from PIL import Image, ImageFilter
@@ -27,39 +28,74 @@ class Rot90(torch.nn.Module):
 
 
 class Degrade(torch.nn.Module):
-    """With probability `p`, make the view worse in one of three ways: Gaussian noise, blur, or a lower resolution.
+    """Apply noise, blur, low resolution, or optional JPEG compression."""
 
-    An encoder trained on clean crops leans on fine detail and loses many points when test images are noisy,
-    blurred or downsampled; degrading some views removes that shortcut. The idea, the three kinds and their
-    ranges follow the SwAV track of another team in this course (github.com/DarkPalad1n/stable-challenge-image,
-    SWAV-SUMMARY.md section 4.5), where it raised the leaderboard score at an unchanged clean score. JPEG
-    compression is left out, so scripts/shift_score.py keeps one degradation no model was trained on.
-    Takes and returns a PIL image. All random draws come from torch, like the other augmentations.
-    """
+    NOISE_SIGMA = (0.02, 0.10)
+    BLUR_RADIUS = (0.5, 2.0)
+    SCALE = (0.33, 0.75)
 
-    NOISE_SIGMA, BLUR_RADIUS, SCALE = (0.02, 0.10), (0.5, 2.0), (0.33, 0.75)  # sigma on the [0, 1] pixel scale
-
-    def __init__(self, p):
+    def __init__(self, p, jpeg=False):
         super().__init__()
         self.p = p
+        self.jpeg = jpeg
 
     def forward(self, image):
         if float(torch.rand(())) >= self.p:
             return image
-        kind, strength = int(torch.randint(3, ())), float(torch.rand(()))
-        low, high = (self.NOISE_SIGMA, self.BLUR_RADIUS, self.SCALE)[kind]
+
+        num_types = 4 if self.jpeg else 3
+        kind = int(torch.randint(num_types, ()))
+        strength = float(torch.rand(()))
+
+        # Optional JPEG compression
+        if kind == 3:
+            quality = int(30 + 55 * strength)
+            buffer = io.BytesIO()
+            image.save(buffer, format="JPEG", quality=quality)
+            buffer.seek(0)
+
+            with Image.open(buffer) as compressed:
+                return compressed.convert("RGB")
+
+        low, high = (
+            self.NOISE_SIGMA,
+            self.BLUR_RADIUS,
+            self.SCALE
+        )[kind]
+
         amount = low + strength * (high - low)
+
+        # Gaussian noise
         if kind == 0:
-            pixels = torch.from_numpy(np.asarray(image, dtype=np.float32))
-            pixels = pixels + 255 * amount * torch.randn(*image.size[::-1], 3)
-            return Image.fromarray(pixels.clamp(0, 255).round().byte().numpy())
+            pixels = torch.from_numpy(
+                np.asarray(image, dtype=np.float32)
+            )
+            pixels = pixels + 255 * amount * torch.randn(
+                *image.size[::-1], 3
+            )
+            return Image.fromarray(
+                pixels.clamp(0, 255).round().byte().numpy()
+            )
+
+        # Gaussian blur
         if kind == 1:
-            return image.filter(ImageFilter.GaussianBlur(amount))
-        small = [max(1, round(side * amount)) for side in image.size]
-        return image.resize(small, Image.BILINEAR).resize(image.size, Image.BILINEAR)
+            return image.filter(
+                ImageFilter.GaussianBlur(amount)
+            )
 
+        # Low resolution
+        small = [
+            max(1, round(side * amount))
+            for side in image.size
+        ]
 
-def make_transform(preset, rot90=False, size=96, scale=None, degrade=0.0):
+        return image.resize(
+            small, Image.BILINEAR
+        ).resize(
+            image.size, Image.BILINEAR
+        )
+
+def make_transform(preset, rot90=False, size=96, scale=None, degrade=0.0, degrade_jpeg=False):
     """The preset's augmentation. `size` and `scale` override the crop for multi-crop views."""
     c = PRESETS[preset]
     ops = [T.RandomResizedCrop(size, scale=scale or c["scale"], ratio=(3 / 4, 4 / 3)), T.RandomHorizontalFlip()]
@@ -71,7 +107,7 @@ def make_transform(preset, rot90=False, size=96, scale=None, degrade=0.0):
         kernel = size // 20 * 2 + 1  # about a tenth of the image, odd: 9 at 96 pixels
         ops.append(T.RandomApply([T.GaussianBlur(kernel, sigma=(0.1, 2.0))], p=c["blur_p"]))
     if degrade:
-        ops.append(Degrade(degrade))
+        ops.append(Degrade(degrade, jpeg=degrade_jpeg))
     ops += [T.ToImage(), T.ToDtype(torch.float32, scale=True)]
     if rot90:
         ops += [T.RandomVerticalFlip(), Rot90()]

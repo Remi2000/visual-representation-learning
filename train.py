@@ -70,6 +70,8 @@ def parse_args():
     p.add_argument("--rot90", action="store_true", help="add vertical flips and 90-degree rotations")
     p.add_argument("--degrade", type=float, default=0.0,
                    help="chance that a view is degraded by noise, blur or a lower resolution (0.3 is a good value)")
+    p.add_argument("--degrade-jpeg", action="store_true",
+                   help="Include JPEG compression in degraded training views")
     p.add_argument("--epochs", type=int, default=200)
     p.add_argument("--batch-size", type=int, default=128)
     p.add_argument("--lr", type=float, default=3e-4)
@@ -132,9 +134,12 @@ def main():
         train_idx = train_idx[[domain[i] != a.exclude_domain[0] for i in train_idx]]
     images = [im.convert("RGB") for im in ds.select(train_idx)["image"]]
     full_scale = GLOBAL_SCALE if a.local_views else None
-    groups = [(make_transform(a.aug, a.rot90, scale=full_scale, degrade=a.degrade), a.views)]
+    groups = [(make_transform(a.aug, a.rot90, scale=full_scale,
+                              degrade=a.degrade, degrade_jpeg=a.degrade_jpeg), a.views)]
+
     if a.local_views:
-        groups.append((make_transform(a.aug, a.rot90, LOCAL_SIZE, LOCAL_SCALE, a.degrade), a.local_views))
+        groups.append((make_transform(a.aug, a.rot90, LOCAL_SIZE, LOCAL_SCALE,
+                                      a.degrade, degrade_jpeg=a.degrade_jpeg), a.local_views))
     loader = DataLoader(Views(images, groups), a.batch_size, shuffle=True, drop_last=True,
                         num_workers=a.workers, persistent_workers=a.workers > 0,
                         generator=torch.Generator().manual_seed(a.seed))
