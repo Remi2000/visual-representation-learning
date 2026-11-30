@@ -21,14 +21,16 @@ class Block(nn.Module):
 
 
 class Encoder(nn.Module):
-    """ResNet-18 layout for 96x96 inputs: 3x3 stem, no max-pool, stage widths (w, 2w, 4w, 8w)."""
+    """ResNet layout for 96x96 inputs: 3x3 stem, no max-pool, stage widths (w, 2w, 4w, 8w). `blocks` is the number
+    of residual blocks per stage: (2, 2, 2, 2) is ResNet-18, (3, 4, 6, 3) ResNet-34."""
 
-    def __init__(self, width=32, stem_stride=1):
+    def __init__(self, width=32, stem_stride=1, blocks=(2, 2, 2, 2)):
         super().__init__()
         self.stem = nn.Sequential(nn.Conv2d(3, width, 3, stem_stride, 1, bias=False), nn.BatchNorm2d(width), nn.ReLU())
         stages, cin = [], width
-        for cout, stride in ((width, 1), (2 * width, 2), (4 * width, 2), (8 * width, 2)):
-            stages.append(nn.Sequential(Block(cin, cout, stride), Block(cout, cout, 1)))
+        for i, n in enumerate(blocks):
+            cout = width * 2**i
+            stages.append(nn.Sequential(Block(cin, cout, 2 if i else 1), *[Block(cout, cout, 1) for _ in range(n - 1)]))
             cin = cout
         self.stages = nn.ModuleList(stages)
         self.dim = cin
@@ -52,7 +54,8 @@ def make_encoder(args):
     if args.get("arch", "resnet") == "vit":
         from src.vit import ViT
         return ViT(args["vit_dim"], args["vit_depth"], args["vit_heads"], args["patch"], args["drop_path"])
-    return Encoder(args["width"], args["stem_stride"])
+    blocks = [int(n) for n in args.get("blocks", "2,2,2,2").split(",")]  # runs before --blocks are ResNet-18
+    return Encoder(args["width"], args["stem_stride"], blocks)
 
 
 # A readout is a comma-separated list of <stage><pool> tokens, e.g. "2a,3a,4a,4m". For a ViT the four "stages" are
