@@ -1,3 +1,5 @@
+import io
+
 import numpy as np
 import torch
 from PIL import Image, ImageFilter
@@ -27,40 +29,89 @@ class Rot90(torch.nn.Module):
 
 
 class Degrade(torch.nn.Module):
-    """With probability `p`, make the view worse in one of three ways: Gaussian noise, blur, or a lower resolution.
+    """With probability `p`, make the view worse in one way, drawn from `kinds`.
 
     An encoder trained on clean crops leans on fine detail and loses many points when test images are noisy,
-    blurred or downsampled; degrading some views removes that shortcut. The idea, the three kinds and their
+    blurred or downsampled; degrading some views removes that shortcut. The idea, the first three kinds and their
     ranges follow the SwAV track of another team in this course (github.com/DarkPalad1n/stable-challenge-image,
-    SWAV-SUMMARY.md section 4.5), where it raised the leaderboard score at an unchanged clean score. JPEG
-    compression is left out, so scripts/shift_score.py keeps one degradation no model was trained on.
+    SWAV-SUMMARY.md section 4.5), where it raised the leaderboard score at an unchanged clean score.
+
+    JPEG compression and salt-and-pepper noise are off by default, so `Degrade(p)` draws exactly what it drew before
+    they existed. There is no kind for contrast: the colour jitter covers it, and a model trained without any
+    degradation loses under one point at contrast 0.4 (scripts/shift_score.py --extra).
+    `level` widens every range at its severe end: 1.5 allows noise up to sigma 0.15 or a third fewer pixels per side.
     Takes and returns a PIL image. All random draws come from torch, like the other augmentations.
     """
 
-    NOISE_SIGMA, BLUR_RADIUS, SCALE = (0.02, 0.10), (0.5, 2.0), (0.33, 0.75)  # sigma on the [0, 1] pixel scale
+    # kind: its parameter at the mild and at the severe end of the range
+    RANGES = {
+        "noise": (0.02, 0.10),  # Gaussian noise, sigma on the [0, 1] pixel scale
+        "blur": (0.5, 2.0),  # Gaussian blur, radius in pixels
+        "lowres": (0.75, 0.33),  # shrink each side to this fraction, then back
+        "jpeg": (60, 15),  # JPEG quality
+        "impulse": (0.01, 0.08),  # fraction of the values set to black or white (salt and pepper)
+    }
+    DEFAULT_KINDS = ("noise", "blur", "lowres")
+
+    def __init__(self, p, kinds=DEFAULT_KINDS, level=1.0):
+        super().__init__()
+        unknown = set(kinds) - set(self.RANGES)
+        assert kinds and not unknown, f"degradation kinds must come from {list(self.RANGES)}, got {list(kinds)}"
+        self.p, self.kinds, self.bounds = p, tuple(kinds), []
+        for kind in self.kinds:
+            mild, severe = self.RANGES[kind]
+            self.bounds.append(sorted((mild, severe * level if severe > mild else severe / level)))
+
+    def forward(self, image):
+        if float(torch.rand(())) >= self.p:
+            return image
+        index, strength = int(torch.randint(len(self.kinds), ())), float(torch.rand(()))
+        kind, (low, high) = self.kinds[index], self.bounds[index]
+        amount = low + strength * (high - low)
+        if kind == "noise":
+            pixels = torch.from_numpy(np.asarray(image, dtype=np.float32))
+            pixels = pixels + 255 * amount * torch.randn(*image.size[::-1], 3)
+            return Image.fromarray(pixels.clamp(0, 255).round().byte().numpy())
+        if kind == "blur":
+            return image.filter(ImageFilter.GaussianBlur(amount))
+        if kind == "lowres":
+            small = [max(1, round(side * amount)) for side in image.size]
+            return image.resize(small, Image.BILINEAR).resize(image.size, Image.BILINEAR)
+        if kind == "jpeg":
+            buffer = io.BytesIO()
+            image.save(buffer, "JPEG", quality=round(amount))
+            return Image.open(buffer).convert("RGB")
+        pixels, draw = torch.from_numpy(np.array(image)), torch.rand(*image.size[::-1], 3)
+        pixels[draw < amount / 2], pixels[draw > 1 - amount / 2] = 0, 255
+        return Image.fromarray(pixels.numpy())
+
+
+class Mask(torch.nn.Module):
+    """With probability `p`, blank out square cells of the view: between 10% and 40% of a 6 x 6 grid.
+
+    Comes after the normalisation, so a blanked cell holds the mean colour of the training data. Like the degraded
+    views, this keeps the encoder from relying on any one local detail. Following the same team as `Degrade`, whose
+    masked full-size views added 1.9 points on degraded images on top of the degradation (3 seeds).
+    """
+
+    GRID, FRACTION = 6, (0.1, 0.4)
 
     def __init__(self, p):
         super().__init__()
         self.p = p
 
-    def forward(self, image):
+    def forward(self, x):
         if float(torch.rand(())) >= self.p:
-            return image
-        kind, strength = int(torch.randint(3, ())), float(torch.rand(()))
-        low, high = (self.NOISE_SIGMA, self.BLUR_RADIUS, self.SCALE)[kind]
-        amount = low + strength * (high - low)
-        if kind == 0:
-            pixels = torch.from_numpy(np.asarray(image, dtype=np.float32))
-            pixels = pixels + 255 * amount * torch.randn(*image.size[::-1], 3)
-            return Image.fromarray(pixels.clamp(0, 255).round().byte().numpy())
-        if kind == 1:
-            return image.filter(ImageFilter.GaussianBlur(amount))
-        small = [max(1, round(side * amount)) for side in image.size]
-        return image.resize(small, Image.BILINEAR).resize(image.size, Image.BILINEAR)
+            return x
+        low, high = self.FRACTION
+        fraction = low + float(torch.rand(())) * (high - low)
+        keep = (torch.rand(self.GRID, self.GRID) >= fraction).to(x.dtype)
+        return x * torch.nn.functional.interpolate(keep[None, None], x.shape[-2:], mode="nearest")[0]
 
 
-def make_transform(preset, rot90=False, size=96, scale=None, degrade=0.0):
-    """The preset's augmentation. `size` and `scale` override the crop for multi-crop views."""
+def make_transform(preset, rot90=False, size=96, scale=None, degrade=0.0, mask=0.0):
+    """The preset's augmentation. `size` and `scale` override the crop for multi-crop views. `degrade` is a
+    `Degrade`, or the probability for one with the default kinds."""
     c = PRESETS[preset]
     ops = [T.RandomResizedCrop(size, scale=scale or c["scale"], ratio=(3 / 4, 4 / 3)), T.RandomHorizontalFlip()]
     if c["jitter_p"]:
@@ -71,11 +122,13 @@ def make_transform(preset, rot90=False, size=96, scale=None, degrade=0.0):
         kernel = size // 20 * 2 + 1  # about a tenth of the image, odd: 9 at 96 pixels
         ops.append(T.RandomApply([T.GaussianBlur(kernel, sigma=(0.1, 2.0))], p=c["blur_p"]))
     if degrade:
-        ops.append(Degrade(degrade))
+        ops.append(degrade if isinstance(degrade, Degrade) else Degrade(degrade))
     ops += [T.ToImage(), T.ToDtype(torch.float32, scale=True)]
     if rot90:
         ops += [T.RandomVerticalFlip(), Rot90()]
     ops.append(T.Normalize(MEAN, STD))  # the evaluator applies the same normalisation before the model
+    if mask:
+        ops.append(Mask(mask))
     return T.Compose(ops)
 
 

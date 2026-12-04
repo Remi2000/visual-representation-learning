@@ -218,3 +218,27 @@ here is about 3 points), SimCLR 800 epochs 0.572, LeJEPA 0.584, temperature 0.5 
 4. **Degraded copies**: `scripts/shift_score.py` measures how well a model holds up under noise, blur, lower
    resolution and JPEG.
 5. **Leaderboard**: one change per upload, so each change in the leaderboard score has one cause.
+
+## Final model (uploaded 2026-11-29, leaderboard 0.7313)
+
+Two encoders trained from scratch on the 7,500 provided images, labels never in the loss, concatenated in one ONNX
+file (15.6 MiB, fp16). Each contributes the average pool of its four stages (480 features).
+
+| Member | Method | Encoder | Epochs | Views |
+|---|---|---|---|---|
+| `sim_m15_full` | SimCLR | ResNet-18 layout, width 32 | 800 | 2 |
+| `lj_r34_mc_full_e1600` | LeJEPA | ResNet-34 layout, width 32 | 1600 | 2 full + 4 local (15-40% of the image) |
+
+Both use degraded views with probability 0.3 and the severe end of each range widened by 1.5.
+
+```bash
+python train.py --name sim_m15_full --full --epochs 800 --lr 1e-3 --degrade 0.3 --degrade-max 1.5
+python train.py --name lj_r34_mc_full_e1600 --full --epochs 1600 --lr 1e-3 --degrade 0.3 --degrade-max 1.5 \
+    --method lejepa --views 2 --local-views 4 --local-scale 0.15,0.4 --blocks 3,4,6,3 --fp16
+python export.py runs/sim_m15_full runs/lj_r34_mc_full_e1600 --readout 1a,2a,3a,4a --tta flip --size 144 --fp16 \
+    --out submissions/ens_m15_ljr34e1600_full_a4_flip_s144.onnx
+```
+
+Leaderboard history since the last entry above: 0.7270 (degradation severity 1.5), 0.7257 (two SimCLR models
+concatenated), 0.7313 (this model). Tested and not kept: JPEG and salt-and-pepper degradations, severity 2.0,
+masked views, a deeper SimCLR encoder, other input sizes and readouts.

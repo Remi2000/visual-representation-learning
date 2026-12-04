@@ -29,7 +29,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from src.augment import GLOBAL_SCALE, LOCAL_SCALE, LOCAL_SIZE, PRESETS, Views, make_transform
+from src.augment import GLOBAL_SCALE, LOCAL_SCALE, LOCAL_SIZE, PRESETS, Degrade, Views, make_transform
 from src.losses import lejepa, nt_xent, vicreg
 from src.models import READOUTS, TTA, Submission, make_encoder, projector
 from src.official import evaluate, training_data
@@ -65,11 +65,19 @@ def parse_args():
     p.add_argument("--views", type=int, default=2, help="full-size views per image (LeJEPA takes any number)")
     p.add_argument("--local-views", type=int, default=0,
                    help="multi-crop, LeJEPA only: extra 48-pixel views of small crops; full-size crops then cover 30-100%%")
+    p.add_argument("--local-scale", default=",".join(map(str, LOCAL_SCALE)),
+                   help="multi-crop: smallest and largest share of the image a local view covers")
     p.add_argument("--lam", type=float, default=0.02, help="LeJEPA only: weight of SIGReg against the prediction loss")
     p.add_argument("--aug", choices=list(PRESETS), default="standard")
     p.add_argument("--rot90", action="store_true", help="add vertical flips and 90-degree rotations")
     p.add_argument("--degrade", type=float, default=0.0,
-                   help="chance that a view is degraded by noise, blur or a lower resolution (0.3 is a good value)")
+                   help="chance that a view is degraded in one of the --degrade-kinds ways (0.3 is a good value)")
+    p.add_argument("--degrade-kinds", default=",".join(Degrade.DEFAULT_KINDS),
+                   help=f"comma-separated, from {','.join(Degrade.RANGES)}")
+    p.add_argument("--degrade-max", type=float, default=1.0,
+                   help="widen every degradation range at its severe end by this factor (1.5: noise sigma up to 0.15)")
+    p.add_argument("--mask", type=float, default=0.0,
+                   help="chance that a full-size view has 10-40%% of its area blanked out in square cells")
     p.add_argument("--epochs", type=int, default=200)
     p.add_argument("--batch-size", type=int, default=128)
     p.add_argument("--lr", type=float, default=3e-4)
@@ -78,6 +86,8 @@ def parse_args():
     p.add_argument("--temperature", type=float, default=0.2, help="SimCLR only")
     p.add_argument("--arch", choices=["resnet", "vit"], default="resnet")
     p.add_argument("--width", type=int, default=32, help="ResNet: stage widths are (w, 2w, 4w, 8w)")
+    p.add_argument("--blocks", default="2,2,2,2",
+                   help="ResNet: residual blocks per stage; 3,4,6,3 is the ResNet-34 layout (needs --fp16 to fit 20 MiB)")
     p.add_argument("--stem-stride", type=int, default=1, choices=[1, 2], help="ResNet only")
     p.add_argument("--vit-dim", type=int, default=192, help="ViT: token width (192 with 12 blocks is ViT-Tiny, "
                                                             "5.4M parameters: it needs --fp16 to fit in 20 MiB)")
@@ -132,9 +142,11 @@ def main():
         train_idx = train_idx[[domain[i] != a.exclude_domain[0] for i in train_idx]]
     images = [im.convert("RGB") for im in ds.select(train_idx)["image"]]
     full_scale = GLOBAL_SCALE if a.local_views else None
-    groups = [(make_transform(a.aug, a.rot90, scale=full_scale, degrade=a.degrade), a.views)]
+    degrade = Degrade(a.degrade, a.degrade_kinds.split(","), a.degrade_max) if a.degrade else None
+    groups = [(make_transform(a.aug, a.rot90, scale=full_scale, degrade=degrade, mask=a.mask), a.views)]
     if a.local_views:
-        groups.append((make_transform(a.aug, a.rot90, LOCAL_SIZE, LOCAL_SCALE, a.degrade), a.local_views))
+        local_scale = tuple(float(v) for v in a.local_scale.split(","))
+        groups.append((make_transform(a.aug, a.rot90, LOCAL_SIZE, local_scale, degrade), a.local_views))
     loader = DataLoader(Views(images, groups), a.batch_size, shuffle=True, drop_last=True,
                         num_workers=a.workers, persistent_workers=a.workers > 0,
                         generator=torch.Generator().manual_seed(a.seed))
